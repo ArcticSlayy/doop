@@ -370,11 +370,25 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `CHATGPT_CODEX_CLIENT_VERSION`; the route refreshes the token first) have loaders, each with a
   family filter for reasoning chat models with tools, images and a 16k output window; a picked id
   only has to be shaped like the provider's, and the run is the final check. OpenRouter, DeepSeek,
-  Kimi and Kimi Code stay on their curated rosters (the run-time vision check knows only the roster's flags).
+  Kimi, Kimi Code and Mistral API keys stay on their curated rosters (the run-time vision check knows only the roster's flags).
+- Le Chat subscriptions (`mistral-sub`) load their own model catalog before selecting a run.
+  Catalogs are scoped to the sign-in and tenant, cached for 30 minutes, and refreshed before
+  resolving model capabilities. Saved model ids survive expiry; unavailable selections fail
+  explicitly. Image support and reasoning efforts come from the selected model, with the same
+  choices in Settings and the composer. Mistral's native thinking chunks and signatures are
+  preserved across tool turns. OAuth attempts are provider-scoped; refreshes have a 10-second
+  timeout and compare the source credential's exact stored ciphertext before writing (sealed
+  columns encrypt with a fresh IV), so reconnecting cannot be undone by an old refresh. A refused
+  refresh (`invalid_grant`, 400/401) clears only that sign-in's tokens and marks the account signed
+  out; Settings offers Reconnect in place, and the composer reports the same state. The reconnect
+  poll waits for live credentials. Transient issuer failures remain retryable. Tests:
+  `mistralModels.test.ts`, `mistralSubAuth.test.ts`, `mistralSubReconnect.test.tsx`,
+  `mistralSub.server.test.ts`, `modelPickerRunners.test.tsx`.
 - DeepSeek and Kimi keys (`deepseek-key`, `kimi-key`) and the Kimi Code plan (`kimi-code`, a
-  Kimi membership's key, sent with a `Doop/<version>` User-Agent as Kimi Code's terms require)
-  run on the Chat Completions transport (`server/chatCompletionsAgent.ts`) against fixed URLs
-  (`DEEPSEEK_CHAT_URL`, `KIMI_CHAT_URL`, `KIMI_CODE_CHAT_URL`, an operator's override only). Both refuse a tool-calling conversation that drops an earlier turn's
+  Kimi membership's key, sent with a `Doop/<version>` User-Agent as Kimi Code's terms require),
+  plus a Mistral key (`mistral-key`, La Plateforme), run on the Chat Completions transport
+  (`server/chatCompletionsAgent.ts`) against fixed URLs
+  (`DEEPSEEK_CHAT_URL`, `KIMI_CHAT_URL`, `KIMI_CODE_CHAT_URL`, `MISTRAL_CHAT_URL`, an operator's override only). Both refuse a tool-calling conversation that drops an earlier turn's
   `reasoning_content`, so the transport keeps it as a `thinking` block in the run's history and
   sends it back where the config sets `echoReasoning`. Tests: the `reasoning_content` cases in
   `chatCompletionsAgent.test.ts`, `rosterRouting.test.ts`, `providerKeyAccounts.test.ts`.
