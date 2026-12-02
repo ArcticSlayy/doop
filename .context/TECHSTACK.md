@@ -188,8 +188,23 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
     it gets no loopback port it falls back to pasting. Signing in again replaces a minted key and deletes the
     old one; `doop logout` deletes a key a
     browser sign-in minted (`POST /cli/sign-out`, where a key can only delete itself) and only forgets one the
-    person brought. `BROWSER=none` keeps the CLI from opening a browser. Tests:
-    `cliConnect.test.ts`, `cliConnectHttp.test.ts`, and the whole flow in `doopCli.test.ts`.
+    person brought. `BROWSER=none` keeps the CLI from opening a browser.
+    `doop login --device` is RFC 8628's device grant, for a machine the person is not at (SSH, a container):
+    `POST /cli/device/code` answers a secret device code and an eight-letter user code (consonants, `ABCD-EFGH`,
+    ten minutes), the CLI prints the code and `/cli/device` (`src/pages/CliDevice.tsx`) and polls
+    `POST /cli/device/token` every five seconds (`authorization_pending`, `slow_down`, `access_denied`,
+    `expired_token`); the page, signed in, takes the typed code (never one from its link), names the machine
+    (`/api/cli/device/check`) and approves or cancels it (`/approve`, `/deny`), and the next poll is answered once
+    with an agent key minted then, as above. Ten codes that match nothing in ten minutes refuse that person and
+    that address (429), one address starts at most ten sign-ins in ten minutes, and past 1,000 waiting a new
+    one is refused (503) rather than pushing a waiting one out. The address is the client's as Better Auth's
+    own limits read it (`clientAddress` in `server/auth.ts`: `AUTH_IP_HEADERS`, `AUTH_TRUSTED_PROXIES`),
+    never `req.ip`, which behind Railway is the edge's, shared by everyone; with none resolved only the
+    per-person and 1,000 caps apply. The CLI keeps polling through network errors, stalls (20s a poll, never
+    past the code's expiry) and 5xx answers, and refuses `--device` with a key or `--no-browser`. `/cli/device` resumes after a
+    sign-up like the other connect pages (`interruptedTarget`). Codes are in memory like the others. better-auth's device-authorization plugin is not used: its
+    token endpoint answers a session token for the whole account, which the CLI must never hold. Tests:
+    `cliConnect.test.ts`, `cliConnect.server.test.ts`, and the whole flow in `doopCli.server.test.ts`.
   - Sign-in: `doop login --key`, kept per server in `~/.config/doop/credentials.json` (0600), or `DOOP_API_KEY`.
     A saved key goes to the server it was saved for. A key from the environment or `--key` goes only to a
     server its holder named (`--server`, `DOOP_SERVER`, else doop.design), never to one that only a
@@ -1746,7 +1761,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 
 - Rate limits (`server/rateLimit.ts`): every per-account or per-IP budget (MCP uploads, searches,
   image generation and imports, PDF exports, `/i/` renders, custom-provider probes, product and
-  agent feedback, ingest, the import routes) is a `rateLimiter({ limit, windowMs })`: a sliding
+  agent feedback, ingest, the import routes, CLI device sign-ins) is a `rateLimiter({ limit, windowMs })`: a sliding
   window in this process's memory, where a refused take uses nothing and keys whose window has
   passed are swept, so the map follows recent callers. `retryAfter` says when a slot frees (the
   upload refusal's "Retry in Ns"). Tests: `rateLimit.test.ts`, `rate-limit-wiring.test.ts`.
