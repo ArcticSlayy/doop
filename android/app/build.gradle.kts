@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "design.doop.android"
-    compileSdk = 36
+    compileSdk = 37
     ndkVersion = "30.0.16248370"
     defaultConfig {
         applicationId = "design.doop.android"
@@ -53,7 +53,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.2")
     implementation("androidx.browser:browser:1.10.0")
     implementation("androidx.core:core-ktx:1.16.0")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20260814")
