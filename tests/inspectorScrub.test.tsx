@@ -125,7 +125,9 @@ it("leaves a teammate's move of the same frame out of the drag", async () => {
     unit.dispatchEvent(pointer('pointermove', 110))
   })
   act(() => useStore.getState().patchFrameLocal('f', { x: 400 }))
-  act(() => unit.dispatchEvent(pointer('pointerup', 110)))
+  act(() => {
+    unit.dispatchEvent(pointer('pointerup', 110))
+  })
   expect(update).toHaveBeenCalledTimes(1)
   expect(update).toHaveBeenCalledWith('f', { width: 770 })
   await act(() => undo())
@@ -153,7 +155,9 @@ it('commits a field typed before the drag on its own when Tab lands mid-drag', (
   /* the room echoes that save as the server's whole frame, still at the old width */
   act(() => useStore.getState().upsertFrame({ ...frame, x: 200, updatedAt: 11 }))
   expect(stored().width).toBe(760)
-  act(() => unit.dispatchEvent(pointer('pointerup', 110)))
+  act(() => {
+    unit.dispatchEvent(pointer('pointerup', 110))
+  })
   expect(stored().width).toBe(770)
   expect(update).toHaveBeenCalledTimes(2)
   expect(update).toHaveBeenLastCalledWith('f', { width: 770 })
@@ -212,7 +216,9 @@ it('scrubs rotation as one save, undoes to zero, and cancels without saving', as
   })
   expect(stored().rotation).toBe(30)
   expect(update).not.toHaveBeenCalled()
-  act(() => unit.dispatchEvent(pointer('pointerup', 130)))
+  act(() => {
+    unit.dispatchEvent(pointer('pointerup', 130))
+  })
   expect(update).toHaveBeenCalledExactlyOnceWith('f', { rotation: 30 })
   await act(() => undo())
   expect(update).toHaveBeenLastCalledWith('f', { rotation: 0 })
@@ -246,22 +252,19 @@ it('pulls a stream of remote updates into the editor at a capped rate, ending on
   expect(editor()).toBe('<h1>Three</h1>')
 })
 
-it('uses the latest clean draft on focus and still defers updates that arrive afterward', async () => {
+it('pulls in an update that arrived while the editor had focus once focus leaves', async () => {
   const editor = () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit the HTML"]')!
   const remote = (html: string) =>
     act(() => useStore.getState().setCanvas({ ...useStore.getState().canvas!, frames: [{ ...stored(), html }] }))
   remote('<h1>One</h1>')
   /* the next update waits out the cap, and the editor takes focus meanwhile */
   remote('<h1>Two</h1>')
-  expect(editor().value).toBe('<h1>One</h1>')
   act(() => editor().focus())
-  expect(editor().value).toBe('<h1>Two</h1>')
-  remote('<h1>Three</h1>')
   await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
-  expect(editor().value).toBe('<h1>Two</h1>')
+  expect(editor().value).toBe('<h1>One</h1>')
   act(() => editor().blur())
   await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
-  expect(editor().value).toBe('<h1>Three</h1>')
+  expect(editor().value).toBe('<h1>Two</h1>')
 })
 
 it('keeps an edit whose save failed when focus leaves and a remote update arrives', async () => {

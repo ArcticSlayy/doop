@@ -12,10 +12,11 @@ import { AgentTile } from './AgentIcon'
 import { AccountMenu } from './DashShell'
 import { offersUpgrade, useMe } from '../lib/me'
 import { openUpgrade } from '../lib/upgrade'
+import { offersFeedback, openFeedback } from '../lib/feedback'
 import { CanvasSearchModal } from './CanvasSearchModal'
 import { ConnectModal } from './ConnectModal'
 import { NativeAppCard } from './NativeAppPromo'
-import { DashNavItem, DashSectionLabel, DashSidebar, DashSidebarBrand } from './ui/dash'
+import { DashNavItem, DashSection, DashSidebar, DashSidebarBrand } from './ui/dash'
 import { Dot } from './ui/dot'
 import { IconButton } from './ui/icon-button'
 import { Button } from './ui/button'
@@ -39,6 +40,7 @@ import {
   UsersIcon,
   WebIcon,
   WorkflowIcon,
+  MegaphoneIcon,
   RocketIcon,
 } from './ui/icons'
 
@@ -47,13 +49,13 @@ import {
  * workspaces, explore, resources and agents in 12.5px rows, a search palette
  * and a collapse control up top, and the account face at the bottom. Every
  * dashboard page mounts the same one, so the chrome cannot drift between
- * Home, Automations, Integrations, Community, Workspace and Admin. Its rows
- * are the rail density of the dash primitives (ui/dash.tsx), which Settings
- * also draws its own rail from.
+ * Home, Automations, Integrations, Community and Workspace. Its rows are the
+ * rail density of the dash primitives (ui/dash.tsx), which Settings and Admin
+ * draw their own rails from, ending on the same RailFooter.
  *
  * It owns the search palette, the connect-an-agent modal and its collapsed
- * state (remembered per browser). A page that needs its own group — the
- * admin indexes — passes it as children, and it lands after Resources.
+ * state (remembered per browser). A page that needs its own group passes it
+ * as children, and it lands after Resources.
  *
  * The workspace in view opens under its row: its canvases, people and fonts,
  * plus plan & billing and settings for its owner and admins. On the
@@ -125,9 +127,7 @@ export function AppRail({
   children?: ReactNode
 }) {
   const t = useT()
-  const { data: session } = authClient.useSession()
-  const me = useMe(session?.user.id)
-  const offerUpgrade = offersUpgrade(me)
+  const { feedback, upgrade } = useRailOffers()
   const [own, setOwn] = useState<RailLists | null>(() => lastLists)
   const needsOwn = canvases === undefined || workspaces === undefined
   useEffect(() => {
@@ -147,10 +147,6 @@ export function AppRail({
   const [open, setOpen] = useState(readRailOpen)
   const drawer = useRailDrawer((s) => s.open)
   const setDrawer = useRailDrawer((s) => s.setOpen)
-  const upgrade = () => {
-    setDrawer(false)
-    openUpgrade({ source: 'rail' })
-  }
   const setMounted = useRailDrawer((s) => s.setMounted)
   /* tells DashHeader a rail is here to open; before paint, so the phone's
      brand row does not pop in a frame after the rest of the header */
@@ -373,7 +369,12 @@ export function AppRail({
         </>
       ) : null}
       <div className="mt-auto flex flex-col items-center gap-2 pt-4">
-        {offerUpgrade && (
+        {feedback && (
+          <IconButton aria-label={t('shell.sendFeedback')} title={t('shell.sendFeedback')} onClick={feedback}>
+            <MegaphoneIcon size="rail" />
+          </IconButton>
+        )}
+        {upgrade && (
           <IconButton aria-label={t('plans.upgradeToPro')} title={t('plans.upgradeToPro')} onClick={upgrade}>
             <RocketIcon size="rail" className="text-brand" />
           </IconButton>
@@ -436,88 +437,91 @@ export function AppRail({
         </DashNavItem>
       </nav>
 
-      <DashSectionLabel density="rail">{t('rail.workspaces')}</DashSectionLabel>
-      <nav className="flex flex-col gap-0.5">
-        {spaces.map((w) => (
-          <div key={w.id} className="contents">
-            <DashNavItem
-              density="rail"
-              icon={<BuildingIcon size="rail" />}
-              count={
-                w.active ? undefined : (
-                  <span className="inline-flex items-center gap-1" title={t('rail.noPlanYet')}>
-                    <LockIcon width={12} height={12} aria-hidden />
-                  </span>
-                )
-              }
-              active={active === `ws:${w.id}` && openWorkspace !== w.id}
-              className={cn(openWorkspace === w.id && 'text-ink')}
-              aria-expanded={openWorkspace === w.id}
-              onClick={() => scope(`ws:${w.id}`)}
-            >
-              {w.name}
-            </DashNavItem>
-            {openWorkspace === w.id && (
-              <div role="group" aria-label={w.name} className="flex flex-col gap-0.5 pl-[18px]">
-                <DashNavItem
-                  density="rail"
-                  icon={<GridIcon size="rail" />}
-                  active={!workspacePane}
-                  onClick={() => scope(`ws:${w.id}`)}
-                >
-                  {t('rail.workspaceCanvases')}
-                </DashNavItem>
-                {workspacePanesFor(w.role).map((p) => (
+      <DashSection id="workspaces" label={t('rail.workspaces')}>
+        <nav className="flex flex-col gap-0.5">
+          {spaces.map((w) => (
+            <div key={w.id} className="contents">
+              <DashNavItem
+                density="rail"
+                icon={<BuildingIcon size="rail" />}
+                count={
+                  w.active ? undefined : (
+                    <span className="inline-flex items-center gap-1" title={t('rail.noPlanYet')}>
+                      <LockIcon width={12} height={12} aria-hidden />
+                    </span>
+                  )
+                }
+                active={active === `ws:${w.id}` && openWorkspace !== w.id}
+                className={cn(openWorkspace === w.id && 'text-ink')}
+                aria-expanded={openWorkspace === w.id}
+                onClick={() => scope(`ws:${w.id}`)}
+              >
+                {w.name}
+              </DashNavItem>
+              {openWorkspace === w.id && (
+                <div role="group" aria-label={w.name} className="flex flex-col gap-0.5 pl-[18px]">
                   <DashNavItem
-                    key={p}
                     density="rail"
-                    icon={paneRows[p].icon}
-                    active={workspacePane === p}
-                    onClick={() => openPane(w.id, p)}
+                    icon={<GridIcon size="rail" />}
+                    active={!workspacePane}
+                    onClick={() => scope(`ws:${w.id}`)}
                   >
-                    {paneRows[p].label}
+                    {t('rail.workspaceCanvases')}
                   </DashNavItem>
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
-        <DashNavItem density="rail" icon={<FolderPlusIcon size="rail" />} onClick={createWorkspace}>
-          {spaces.length ? t('rail.newWorkspace') : t('rail.createWorkspace')}
-        </DashNavItem>
-      </nav>
+                  {workspacePanesFor(w.role).map((p) => (
+                    <DashNavItem
+                      key={p}
+                      density="rail"
+                      icon={paneRows[p].icon}
+                      active={workspacePane === p}
+                      onClick={() => openPane(w.id, p)}
+                    >
+                      {paneRows[p].label}
+                    </DashNavItem>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+          <DashNavItem density="rail" icon={<FolderPlusIcon size="rail" />} onClick={createWorkspace}>
+            {spaces.length ? t('rail.newWorkspace') : t('rail.createWorkspace')}
+          </DashNavItem>
+        </nav>
+      </DashSection>
 
-      <DashSectionLabel density="rail">{t('rail.explore')}</DashSectionLabel>
-      <nav className="flex flex-col gap-0.5">
-        <DashNavItem
-          density="rail"
-          icon={<WebIcon size="rail" />}
-          active={active === 'community'}
-          onClick={() => go('/community')}
-        >
-          {t('rail.community')}
-        </DashNavItem>
-      </nav>
+      <DashSection id="explore" label={t('rail.explore')}>
+        <nav className="flex flex-col gap-0.5">
+          <DashNavItem
+            density="rail"
+            icon={<WebIcon size="rail" />}
+            active={active === 'community'}
+            onClick={() => go('/community')}
+          >
+            {t('rail.community')}
+          </DashNavItem>
+        </nav>
+      </DashSection>
 
-      <DashSectionLabel density="rail">{t('rail.resources')}</DashSectionLabel>
-      <nav className="flex flex-col gap-0.5">
-        <DashNavItem
-          density="rail"
-          icon={<WorkflowIcon size="rail" />}
-          active={active === 'automations'}
-          onClick={() => go('/automations')}
-        >
-          {t('rail.automations')}
-        </DashNavItem>
-        <DashNavItem
-          density="rail"
-          icon={<BlocksIcon size="rail" />}
-          active={active === 'integrations'}
-          onClick={() => go('/integrations')}
-        >
-          {t('rail.integrations')}
-        </DashNavItem>
-      </nav>
+      <DashSection id="resources" label={t('rail.resources')}>
+        <nav className="flex flex-col gap-0.5">
+          <DashNavItem
+            density="rail"
+            icon={<WorkflowIcon size="rail" />}
+            active={active === 'automations'}
+            onClick={() => go('/automations')}
+          >
+            {t('rail.automations')}
+          </DashNavItem>
+          <DashNavItem
+            density="rail"
+            icon={<BlocksIcon size="rail" />}
+            active={active === 'integrations'}
+            onClick={() => go('/integrations')}
+          >
+            {t('rail.integrations')}
+          </DashNavItem>
+        </nav>
+      </DashSection>
 
       {/* a page's own group keeps the drawer's contract: a pick puts it away */}
       <div
@@ -529,55 +533,41 @@ export function AppRail({
         {children}
       </div>
 
-      <DashSectionLabel density="rail">{t('rail.agents')}</DashSectionLabel>
-      <div className="flex flex-col gap-0.5">
-        {agents.map((a) => (
+      <DashSection id="agents" label={t('rail.agents')}>
+        <div className="flex flex-col gap-0.5">
+          {agents.map((a) => (
+            <DashNavItem
+              key={a.name}
+              as="div"
+              density="rail"
+              title={t('rail.agentCanvases', { count: a.canvases })}
+              icon={<AgentTile name={a.name} />}
+              trailing={
+                a.lastAt > 0 && now - a.lastAt < LIVE_WINDOW ? (
+                  <Dot size="sm" className="bg-success" title={t('rail.workingNow')} />
+                ) : (
+                  <span className="text-caption text-ink-faint">{a.lastAt > 0 ? timeAgo(a.lastAt) : ''}</span>
+                )
+              }
+            >
+              {a.name}
+            </DashNavItem>
+          ))}
           <DashNavItem
-            key={a.name}
-            as="div"
             density="rail"
-            title={t('rail.agentCanvases', { count: a.canvases })}
-            icon={<AgentTile name={a.name} />}
-            trailing={
-              a.lastAt > 0 && now - a.lastAt < LIVE_WINDOW ? (
-                <Dot size="sm" className="bg-success" title={t('rail.workingNow')} />
-              ) : (
-                <span className="text-caption text-ink-faint">{a.lastAt > 0 ? timeAgo(a.lastAt) : ''}</span>
-              )
+            icon={
+              <span className="grid size-[18px] flex-none place-items-center">
+                <CirclePlusIcon size="rail" />
+              </span>
             }
+            onClick={connect}
           >
-            {a.name}
+            {t('rail.connectAgent')}
           </DashNavItem>
-        ))}
-        <DashNavItem
-          density="rail"
-          icon={
-            <span className="grid size-[18px] flex-none place-items-center">
-              <CirclePlusIcon size="rail" />
-            </span>
-          }
-          onClick={connect}
-        >
-          {t('rail.connectAgent')}
-        </DashNavItem>
-      </div>
-
-      {/* the desktop app, on a computer's browser only; the phone drawer
-          leaves it to the App Store sheet */}
-      <div className="mt-auto flex flex-col pt-4">
-        {!inDrawer && <NativeAppCard className="mb-3" />}
-        {/* the one way to Pro that is always in view: people looked for it
-            and found only "Create workspace" */}
-        {offerUpgrade && (
-          <Button size="bar" className="mb-3 w-full justify-center" onClick={upgrade}>
-            <RocketIcon size="rail" className="text-brand" /> {t('plans.upgradeToPro')}
-          </Button>
-        )}
-        <div className="flex items-center gap-2.5 px-1">
-          <AccountMenu face side="top" align="start" />
-          <AccountName />
         </div>
-      </div>
+      </DashSection>
+
+      <RailFooter inDrawer={inDrawer} />
     </div>
   )
 
@@ -610,13 +600,61 @@ export function AppRail({
   )
 }
 
+/* feedback and the way to Pro, each null when this account is not offered
+   it; both put the phone drawer away before their modal opens */
+function useRailOffers() {
+  const { data: session } = authClient.useSession()
+  const me = useMe(session?.user.id)
+  const setDrawer = useRailDrawer((s) => s.setOpen)
+  return {
+    feedback: offersFeedback(me)
+      ? () => {
+          setDrawer(false)
+          openFeedback()
+        }
+      : null,
+    upgrade: offersUpgrade(me)
+      ? () => {
+          setDrawer(false)
+          openUpgrade({ source: 'rail' })
+        }
+      : null,
+  }
+}
+
+/**
+ * The foot of a full-width rail: the desktop-app card, feedback, the way to
+ * Pro and the account row (face, name, chevron). The app rail ends on it, and
+ * so do Settings and Admin, which draw their own rails, so every rail closes
+ * the same way.
+ */
+export function RailFooter({ inDrawer = false }: { inDrawer?: boolean }) {
+  const t = useT()
+  const { feedback, upgrade } = useRailOffers()
+  return (
+    <div className="mt-auto flex flex-col pt-4">
+      {/* the desktop app, on a computer's browser only; the phone drawer
+          leaves it to the App Store sheet */}
+      {!inDrawer && <NativeAppCard className="mb-3" />}
+      {feedback && (
+        <DashNavItem density="rail" className="mb-3" icon={<MegaphoneIcon size="rail" />} onClick={feedback}>
+          {t('shell.feedback')}
+        </DashNavItem>
+      )}
+      {/* the one way to Pro that is always in view: people looked for it
+          and found only "Create workspace" */}
+      {upgrade && (
+        <Button size="bar" className="mb-3 w-full justify-center" onClick={upgrade}>
+          <RocketIcon size="rail" className="text-brand" /> {t('plans.upgradeToPro')}
+        </Button>
+      )}
+      <AccountMenu named side="top" align="start" />
+    </div>
+  )
+}
+
 /** the DashLayout column spec that lets the rail set its own width */
 export const railLayout = 'md:grid-cols-[auto_1fr]'
-
-function AccountName() {
-  const { data: session } = authClient.useSession()
-  return <span className="truncate text-body text-ink-soft">{session?.user.name}</span>
-}
 
 function Rule() {
   return <div className="my-2 h-px w-6 bg-line" />

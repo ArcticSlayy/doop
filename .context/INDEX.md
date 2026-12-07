@@ -2,12 +2,12 @@
 
 ## Root Files
 
-- [@TECHSTACK.md](TECHSTACK.md) - Tech stack reference (auto-imported).
-- [@DESIGN.md](DESIGN.md) - Design tokens (palette, type, radius/shadow scale) and shadcn config
-  (auto-imported).
-- [@RELEASE.md](RELEASE.md) - Docker self-host path and the Tauri desktop DMG release pipeline
-  (auto-imported).
-- [@CODESTYLE.md](CODESTYLE.md) - ESLint/Prettier/commitlint crib sheet (auto-imported).
+- [TECHSTACK.md](TECHSTACK.md) - Tech stack reference (read on demand).
+- [DESIGN.md](DESIGN.md) - Design tokens (palette, type, radius/shadow scale) and shadcn config
+  (read on demand).
+- [RELEASE.md](RELEASE.md) - Docker self-host path and the Tauri desktop DMG release pipeline
+  (read on demand).
+- [CODESTYLE.md](CODESTYLE.md) - oxlint/Prettier/commitlint crib sheet (read on demand).
 
 ## Subfolders
 

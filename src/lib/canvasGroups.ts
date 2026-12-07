@@ -5,26 +5,18 @@
    frame's grips scale them all. ⇧⌘G splits such a group back into shapes,
    the frame keeping the frontmost one. Each is one undo step. */
 import type { Frame } from '../../shared/types'
-import { ELEMENT_ID_ATTR } from '../../shared/elementId'
 import { stackOf, sortByStack } from '../../shared/frameStack'
 import { api, ApiError, errorMessage } from './api'
 import { currentPageCanvas } from './pages'
 import { useStore } from './store'
-import { dropEntry, keepShell, noteSaved, recordShellRewrite, trackSave } from './history'
-import {
-  buildLayerTree,
-  elementHtml,
-  HIDDEN_ATTR,
-  NAME_ATTR,
-  placeElement,
-  setElementsHidden,
-  type LayerNode,
-} from './layers'
+import { dropEntry, keepShell, noteSaved, recordShellRewrite, trackSave, type HistoryEntry } from './history'
+import { buildLayerTree, elementHtml, placeElement, setElementsHidden, type LayerNode } from './layers'
 import { isStackLocked, standaloneDocument, standaloneSelector } from './layerEdits'
-import { carriedCss, newScope, renameInCss, SCOPE_ATTR, scopeMarkup, withCarriedCss } from './styleCarry'
+import { carriedCss, newScope, renameInCss, scopeMarkup, withCarriedCss } from './styleCarry'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 const GROUP = 'group'
-const COMPONENT_MAIN = '[data-doop-component]'
+const COMPONENT_MAIN = `[${DOOP_ATTR.component}]`
 
 interface Box {
   x: number
@@ -141,7 +133,7 @@ export function groupCanvasShapes(shapes: Frame[], name: string): boolean {
     return false
   }
   const group = document.createElement('div')
-  group.setAttribute('data-doop-drawing', GROUP)
+  group.setAttribute(DOOP_ATTR.drawing, GROUP)
   group.setAttribute('data-name', name)
   let html = standaloneDocument(group.outerHTML, { measured: false })
   const groupPath = buildLayerTree(html)[0]?.selector
@@ -165,7 +157,7 @@ export function groupCanvasShapes(shapes: Frame[], name: string): boolean {
     el.style.setProperty('width', pct(at.width, box.width))
     el.style.setProperty('height', pct(at.height, box.height))
     /* the Layers row showed the frame's name: the layer keeps it */
-    if (shape.name !== found.node.label) el.setAttribute(NAME_ATTR, shape.name)
+    if (shape.name !== found.node.label) el.setAttribute(DOOP_ATTR.name, shape.name)
     const moved = placeElement(html, { selector: groupPath, place: 'inside' }, el.outerHTML)
     if (!moved) {
       notice(`Couldn’t group “${shape.name}”`)
@@ -260,8 +252,157 @@ function restore(frame: Frame) {
 function withoutScope(html: string, scope: string | undefined): string {
   if (!scope) return html
   const doc = new DOMParser().parseFromString(html, 'text/html')
-  for (const el of doc.querySelectorAll(`[${SCOPE_ATTR}="${scope}"]`)) el.remove()
+  for (const el of doc.querySelectorAll(`[${DOOP_ATTR.carriedScope}="${scope}"]`)) el.remove()
   return '<!doctype html>\n' + doc.documentElement.outerHTML
+}
+
+/** Whether a frame's html can ride into a drawn frame: 'shape' when it
+ *  can, null when the frame is not a standalone shape at all, `reason`
+ *  when it must stay — comments or a component main belong to the frame
+ *  that has them, and a placement `boxIn` cannot read cannot be kept.
+ *  Position-free, so a drag can cache the answer by frame html. */
+export type ShapeVerdict = 'shape' | { reason: string } | null
+
+const staysReason = (name: string) => `“${name}” has comments or a component main, so it stayed on the canvas`
+
+/** The html-only half of the verdict — everything it reads comes off the
+ *  markup and the frame's box, so a drag can cache it by the frame's html. */
+export function htmlVerdict(frame: Frame): ShapeVerdict {
+  if (standaloneSelector(frame) === null) return null
+  if (holdsMain(frame.html)) return { reason: staysReason(frame.name) }
+  const found = shapeOf(frame)
+  const el = found && elementOf(found.html)
+  if (!found || !el || !boxIn(el, frame)) return { reason: `“${frame.name}” is placed in a way a frame can’t keep yet` }
+  return 'shape'
+}
+
+/** Comments live in the store, not the html: this half runs fresh over a
+ *  cached `htmlVerdict`, so a comment left mid-drag still keeps the shape
+ *  out. A non-shape (`null`) stays silent — a real frame is not skipped,
+ *  it was never a candidate. */
+export function commentsVerdict(frame: Frame, verdict: ShapeVerdict): ShapeVerdict {
+  return verdict !== null && hasComments(frame.id) ? { reason: staysReason(frame.name) } : verdict
+}
+
+export function shapeVerdict(frame: Frame): ShapeVerdict {
+  return commentsVerdict(frame, htmlVerdict(frame))
+}
+
+/* half or more of the shape's own area inside the box counts as in; the
+   part sticking out is cut off by the frame's edge either way */
+function covered(f: Frame, box: Box): boolean {
+  const x = Math.min(f.x + f.width, box.x + box.width) - Math.max(f.x, box.x)
+  const y = Math.min(f.y + f.height, box.y + box.height) - Math.max(f.y, box.y)
+  return x > 0 && y > 0 && x * y * 2 >= f.width * f.height
+}
+
+/** The standalone shapes of `pageId` the drawn `box` covers half or more
+ *  of, back to front — the ones a frame dragged around them takes in.
+ *  Hidden, locked or turned shapes stay (a turn puts a shape where its box
+ *  does not show), as do the shapes in `skipped`. `probe` answers the
+ *  costly, position-free half of the check so a drag can cache it. */
+export function shapesInside(
+  frames: Frame[],
+  box: Box,
+  pageId: string | null,
+  probe: (frame: Frame) => ShapeVerdict = shapeVerdict,
+): { shapes: Frame[]; skipped: { frame: Frame; reason: string }[] } {
+  const inside = frames.filter(
+    (f) => (f.pageId ?? null) === pageId && !f.hidden && !f.rotation && covered(f, box) && !isStackLocked(f),
+  )
+  const skipped: { frame: Frame; reason: string }[] = []
+  const shapes: Frame[] = []
+  for (const frame of sortByStack(inside)) {
+    const verdict = probe(frame)
+    if (verdict === 'shape') shapes.push(frame)
+    else if (verdict) skipped.push({ frame, reason: verdict.reason })
+  }
+  return { shapes, skipped }
+}
+
+/** The document for a frame dragged around `shapes` (back to front): each
+ *  shape's element placed in the body by pixels where it showed — its own
+ *  box inside its shell, moved by where the shell sat — under its own
+ *  scope, its CSS carried like a group's. `scopes` maps each shell's id to
+ *  that scope, for `withoutScope` when a shell has to stay. */
+export function framedShapesDocument(
+  frameHtml: string,
+  box: Box,
+  shapes: Frame[],
+): { html: string; scopes: Map<string, string> } | null {
+  let html = frameHtml
+  /* back to front: each lands after the last, so the stack ends in order */
+  let after: string | null = null
+  const scopes = new Map<string, string>()
+  for (const shape of shapes) {
+    const found = shapeOf(shape)
+    const scope = newScope()
+    const el = found && elementOf(scopeMarkup(found.html, scope))
+    const at = el && boxIn(el, shape)
+    if (!found || !el || !at) return null
+    el.style.setProperty('left', `${round2(shape.x - box.x + at.x)}px`)
+    el.style.setProperty('top', `${round2(shape.y - box.y + at.y)}px`)
+    el.style.setProperty('width', `${round2(at.width)}px`)
+    el.style.setProperty('height', `${round2(at.height)}px`)
+    /* a z-index the shape carried alone in its shell meant nothing; shared
+       in the frame it could lift a back shape over a front one. Each root
+       is its own stacking context, so the run paints in DOM order — back
+       to front as inserted — and layers placed into the frame later stack
+       on it the same way */
+    el.style.setProperty('isolation', 'isolate')
+    el.style.setProperty('z-index', 'auto')
+    if (shape.name !== found.node.label) el.setAttribute(DOOP_ATTR.name, shape.name)
+    const placed = placeElement(
+      html,
+      after ? { selector: after, place: 'after' } : { selector: 'body', place: 'inside' },
+      el.outerHTML,
+    )
+    if (!placed) return null
+    html = withCarriedCss(
+      placed.html,
+      renameInCss(carriedCss(shape.html, found.node.selector, scope), placed.renamed),
+      scope,
+    )
+    scopes.set(shape.id, scope)
+    after = placed.selector
+  }
+  return { html, scopes }
+}
+
+/* the shells a drawn frame took in, deleted one by one — a save that won a
+   shell meanwhile keeps it on the canvas, and its copy leaves the frame.
+   `entry` is the step the deletes sit under; null when the canvas was left
+   mid-save, when the deletes still have to run but no step mends them */
+export async function saveWrappedShells(
+  frame: Frame,
+  shells: Frame[],
+  scopes: Map<string, string>,
+  entry: HistoryEntry | null,
+): Promise<void> {
+  let html = frame.html
+  let saved = frame
+  for (const f of shells) {
+    try {
+      await api.deleteFrame(f.id, f.updatedAt)
+    } catch (err) {
+      const remote = err instanceof ApiError && err.status === 409 ? (err.body.frame as Frame | undefined) : undefined
+      useStore.getState().upsertFrame(remote?.id === f.id ? remote : f)
+      html = withoutScope(html, scopes.get(f.id))
+      try {
+        saved = await api.updateFrame(frame.id, { html }, saved.updatedAt)
+        if (entry) {
+          noteSaved(entry, saved)
+          keepShell(entry, f.id, { html })
+        }
+        useStore.getState().patchFrameLocal(frame.id, { html })
+        notice(`“${f.name}” changed while the frame drew around it, so it stayed on the canvas`)
+      } catch {
+        /* the frame was saved again meanwhile: it may still hold the copy */
+        if (entry) keepShell(entry, f.id, {})
+        notice(`“${f.name}” changed while the frame drew; check the frame for a second copy`)
+      }
+    }
+  }
 }
 
 /** The selected shape on the canvas whose one layer is a group made of
@@ -277,8 +418,8 @@ export function selectedCanvasGroup(): Frame | null {
   const shape = standaloneSelector(frame)
   if (!shape || (picked && picked.selector !== shape)) return null
   const doc = new DOMParser().parseFromString(frame.html, 'text/html')
-  const root = doc.body.querySelector(':scope > [data-doop-drawing]')
-  return root?.getAttribute('data-doop-drawing') === GROUP && root.children.length ? frame : null
+  const root = doc.body.querySelector(`:scope > [${DOOP_ATTR.drawing}]`)
+  return root?.getAttribute(DOOP_ATTR.drawing) === GROUP && root.children.length ? frame : null
 }
 
 /** ⇧⌘G on a canvas group: each of its layers becomes a shape of its own
@@ -299,7 +440,7 @@ async function splitGroup(host: Frame): Promise<boolean> {
   const kept = layers.at(-1)
   if (!kept) return false
   const doc = new DOMParser().parseFromString(host.html, 'text/html')
-  const wrapper = doc.body.querySelector(':scope > [data-doop-drawing]')
+  const wrapper = doc.body.querySelector(`:scope > [${DOOP_ATTR.drawing}]`)
   if (host.rotation || transformed(wrapper)) {
     notice('A turned or flipped group can’t be ungrouped on the canvas yet')
     return false
@@ -314,20 +455,20 @@ async function splitGroup(host: Frame): Promise<boolean> {
       .map((c) => c.elementId!),
   )
   /* the wrapper goes, and a comment on it would lose its element */
-  const wrapperId = wrapper?.getAttribute(ELEMENT_ID_ATTR)
+  const wrapperId = wrapper?.getAttribute(DOOP_ATTR.id)
   if (wrapperId && commented.has(wrapperId)) {
     notice(`“${host.name}” has comments on the group itself, which would lose their place`)
     return false
   }
   /* a hidden group, or a group in a hidden frame, splits into hidden shapes */
-  const groupHidden = host.hidden || !!wrapper?.hasAttribute(HIDDEN_ATTR)
+  const groupHidden = host.hidden || !!wrapper?.hasAttribute(DOOP_ATTR.hidden)
   const parts: { node: LayerNode; markup: string; box: Box; name: string; hidden: boolean; scope: string }[] = []
   for (const node of layers) {
     const markup = elementHtml(host.html, node.selector)
     const live = doc.querySelector(node.selector)
     if (markup === null || !live) return false
     if (node !== kept) {
-      const ids = [live, ...live.querySelectorAll(`[${ELEMENT_ID_ATTR}]`)].map((el) => el.getAttribute(ELEMENT_ID_ATTR))
+      const ids = [live, ...live.querySelectorAll(`[${DOOP_ATTR.id}]`)].map((el) => el.getAttribute(DOOP_ATTR.id))
       if (
         ids.some((id) => id && commented.has(id)) ||
         live.matches(COMPONENT_MAIN) ||
@@ -344,10 +485,10 @@ async function splitGroup(host: Frame): Promise<boolean> {
       notice(`“${node.label}” is placed in a way that can’t be ungrouped on the canvas yet`)
       return false
     }
-    const ownHidden = el.hasAttribute(HIDDEN_ATTR)
+    const ownHidden = el.hasAttribute(DOOP_ATTR.hidden)
     const hidden = ownHidden || groupHidden
-    const name = el.getAttribute(NAME_ATTR) ?? node.label
-    el.removeAttribute(NAME_ATTR)
+    const name = el.getAttribute(DOOP_ATTR.name) ?? node.label
+    el.removeAttribute(DOOP_ATTR.name)
     parts.push({
       node,
       markup: ownHidden ? unhide(el) : el.outerHTML,

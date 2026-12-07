@@ -82,3 +82,11 @@ missing `need` role does not compile, which is a good sign).
   nothing of ours needs a header; new fork files are docs and one workflow.
 - AGPL section 13: a network-hosted modified fork must offer its source. The fork is public and personal-use only,
   so this is satisfied while the repository stays public.
+
+## 2026-12-06 sync update
+
+Syncing to `doop-design/doop` `3af0795b3` resolved two tracked advisories and one hardening note:
+
+- `better-auth` updated to 1.7 (upstream #767), addressing GHSA-965c-763c-88jm.
+- `concurrently` updated to 10.0.7 (upstream #771), resolving the `shell-quote` GHSA-pqg4-j6r4-53mv dev advisory.
+- MCP OAuth refresh-token rotation and agent disconnect landed (upstream #719), resolving Hardening Note #1.

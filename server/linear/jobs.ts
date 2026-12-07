@@ -28,7 +28,7 @@ export const sessionEvent = z.object({
   organizationId: z.string().min(1),
   oauthClientId: z.string().min(1),
   appUserId: z.string().min(1),
-  webhookTimestamp: z.number().finite(),
+  webhookTimestamp: z.number(),
   promptContext: z.string().max(100_000).nullish(),
   agentSession: z.object({
     id: z.string().min(1),
@@ -44,7 +44,7 @@ export const sessionEvent = z.object({
       id: z.string(),
       agentSessionId: z.string(),
       signal: z.string().nullish(),
-      content: z.object({ body: z.string().optional() }).passthrough(),
+      content: z.object({ body: z.string().optional() }).loose(),
     })
     .nullish(),
 })
@@ -96,7 +96,7 @@ export async function receiveSession(event: z.infer<typeof sessionEvent>) {
   if (stop) await cancelSessions(event.organizationId, 'Stopped from Linear.', event.agentSession.id)
 }
 
-export function buildPrompt(event: z.infer<typeof sessionEvent>): string {
+function buildPrompt(event: z.infer<typeof sessionEvent>): string {
   const issue = event.agentSession.issue
   const brief = event.promptContext || [issue?.title, issue?.description].filter(Boolean).join('\n\n')
   return [
