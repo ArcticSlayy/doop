@@ -3,7 +3,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Frame } from '../shared/types.ts'
 
-/* fit_height (#532): a frame's height set to its content's, measured in the
+/* fit_to_content (#532): a frame sized to its content, measured in the
    server's Chromium. Writes persist like any canvas change; only the frame
    left behind and what viewers are sent matter here, so persistence is stubbed. */
 vi.mock('../server/db/persist.ts', () => ({
@@ -83,12 +83,17 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<Ca
 
 const texts = (result: CallResult) => result.content.map((part) => part.text ?? '').join('\n')
 const fit = (frame: Frame, args: Record<string, unknown> = {}) =>
-  callTool('update_frame', { frame_id: frame.id, fit_height: true, ...args })
+  callTool('update_frame', { frame_id: frame.id, fit_to_content: 'height', ...args })
 
 describe('settleHeight', () => {
   /** a measure of content that `content` gives for a viewport, all of it in flow */
   const curve = (content: (viewport: number) => number) =>
-    vi.fn(async (viewport: number) => ({ painted: content(viewport), flow: content(viewport), shell: false }))
+    vi.fn(async (viewport: number) => ({
+      painted: content(viewport),
+      flow: content(viewport),
+      shell: false,
+      spills: 0,
+    }))
   /** content of `fixed` px plus `share` of the viewport, as a vh-sized part makes it */
   const design = (fixed: number, share = 0) => curve((viewport) => fixed + share * viewport)
 
@@ -98,6 +103,12 @@ describe('settleHeight', () => {
     /* the measure, the one that confirms it, and the slope below */
     expect(measure).toHaveBeenCalledTimes(3)
     expect(await settleHeight(640, design(640))).toEqual({ kind: 'fits', height: 640 })
+  })
+
+  it('takes the px below a measure that rounds up, where the content fits exactly', async () => {
+    /* 300 + h/2 measures 600.5 at 601, rounded to 601; at 600 it is exactly 600 */
+    const measure = curve((viewport) => Math.round(300 + viewport / 2))
+    expect(await settleHeight(601, measure)).toEqual({ kind: 'fits', height: 600 })
   })
 
   it('solves a design that grows with part of its viewport', async () => {
@@ -127,10 +138,11 @@ describe('settleHeight', () => {
       painted: Math.max(122, viewport),
       flow: viewport,
       shell: false,
+      spills: 0,
     }))
     expect(await settleHeight(900, collapsing)).toEqual({ kind: 'fits', height: 900 })
     /* one whose content scrolls inside it, as loaded */
-    const scrolling = vi.fn(async () => ({ painted: 2120, flow: 2120, shell: true }))
+    const scrolling = vi.fn(async () => ({ painted: 2120, flow: 2120, shell: true, spills: 0 }))
     expect(await settleHeight(844, scrolling)).toEqual({ kind: 'fits', height: 844 })
   })
 
@@ -171,21 +183,40 @@ describe('settleHeight', () => {
   })
 })
 
-describe('fit_height refusals', () => {
-  it('refuses height and fit_height together on update_frame', async () => {
+describe('fit_to_content refusals', () => {
+  it('refuses height and a height fit together on update_frame', async () => {
     const frame = frameWith(doc(block(500)))
     const result = await fit(frame, { height: 200 })
     expect(result.isError).toBe(true)
-    expect(texts(result)).toContain('either height or fit_height')
+    expect(texts(result)).toContain('either height or fit_to_content')
     expect(frame.height).toBe(300)
   })
 
   it('refuses a create with no design to measure, before making the frame', async () => {
     const before = store.getCanvas(canvasId)!.frames.length
-    const result = await callTool('create_frame', { canvas_id: canvasId, name: 'Empty', html: '', fit_height: true })
+    const result = await callTool('create_frame', {
+      canvas_id: canvasId,
+      name: 'Empty',
+      html: '',
+      fit_to_content: 'height',
+    })
     expect(result.isError).toBe(true)
-    expect(texts(result)).toContain('update_frame with fit_height')
+    expect(texts(result)).toContain('update_frame with fit_to_content')
     expect(store.getCanvas(canvasId)!.frames.length).toBe(before)
+  })
+
+  it('refuses width with a width fit, and keeps a given height with one', async () => {
+    const frame = frameWith(doc(block(500)))
+    for (const axes of ['width', 'both']) {
+      const result = await fit(frame, { fit_to_content: axes, width: 200 })
+      expect(result.isError).toBe(true)
+      expect(texts(result)).toContain(`either width or fit_to_content "${axes}"`)
+    }
+    const both = await fit(frame, { fit_to_content: 'both', height: 200 })
+    expect(texts(both)).toContain('either height or fit_to_content "both"')
+    expect(frame).toMatchObject({ width: 400, height: 300 })
+    const invalid = await fit(frame, { fit_to_content: 'yes' })
+    expect(invalid.isError).toBe(true)
   })
 
   it('refuses a frame an agent is still streaming into', async () => {
@@ -197,7 +228,7 @@ describe('fit_height refusals', () => {
   })
 })
 
-describe.skipIf(!findBrowserPath())('fit_height in a browser', () => {
+describe.skipIf(!findBrowserPath())('fit_to_content in a browser', () => {
   it('grows a frame whose content is cut off', async () => {
     const frame = frameWith(doc(block(700) + block(584)))
     const result = await fit(frame)
@@ -235,15 +266,34 @@ describe.skipIf(!findBrowserPath())('fit_height in a browser', () => {
     expect(panel.height).toBe(300)
   }, 60_000)
 
-  it('counts body margins, positioned layers and overflowing text, not fixed bars, hidden menus or clipped content', async () => {
+  it('fits percentage children without releasing their containing block', async () => {
+    for (const height of [200, 800]) {
+      const frame = frameWith(doc(block(0, 'height:50%') + block(300), 'margin:0;height:100vh'), { height })
+      expect((await fit(frame)).isError).toBeFalsy()
+      expect(frame.height).toBe(600)
+    }
+  }, 60_000)
+
+  it('uses native document overflow for generated and positioned content', async () => {
+    const documents = [
+      doc('<style>body::after{content:"";position:absolute;top:200px;width:40px;height:100px}</style>' + block(100)),
+      doc(
+        '<div style="position:relative"><div style="height:100px;overflow:hidden"><div style="position:absolute;top:200px;width:50px;height:100px"></div></div></div>',
+      ),
+    ]
+    for (const html of documents) {
+      const frame = frameWith(html, { height: 100 })
+      expect((await fit(frame)).isError).toBeFalsy()
+      expect(frame.height).toBe(300)
+    }
+  }, 60_000)
+
+  it('counts body margins, positioned layers and overflowing text, excluding fixed bars and clipped content', async () => {
     const frame = frameWith(
       doc(
         block(100) +
           '<div style="position:absolute;top:400px;width:10px;height:50px"></div>' +
-          '<div style="position:fixed;bottom:0;height:40px;width:100%"></div>' +
-          '<nav style="position:absolute;top:0;height:2000px;width:10px;visibility:hidden"></nav>' +
-          '<nav style="position:absolute;top:0;height:2000px;width:10px;opacity:0"></nav>' +
-          '<div style="position:relative;height:0"><ul style="position:absolute;top:0;height:900px;margin:0;visibility:hidden">menu</ul></div>' +
+          '<div style="position:fixed;top:0;height:2000px;width:100%"></div>' +
           `<div style="height:60px;overflow:hidden">${block(2000)}</div>`,
         'margin:20px',
       ),
@@ -342,6 +392,301 @@ describe.skipIf(!findBrowserPath())('fit_height in a browser', () => {
     expect(frame).toMatchObject({ width: 800, height: 400 })
   }, 60_000)
 
+  it('hugs the width as a Figma frame does, never wider than the frame', async () => {
+    /* a component main drawn on a big frame hugs to it, its body's margins included */
+    const badge = frameWith(doc(block(32, 'width:120px'), 'margin:16px'), { width: 480, height: 240 })
+    const both = await fit(badge, { fit_to_content: 'both' })
+    expect(both.isError).toBeFalsy()
+    expect(badge).toMatchObject({ width: 152, height: 64 })
+    expect(texts(both)).toContain('now 152x64px')
+
+    /* width alone keeps the height, and a height passed with it is applied */
+    const wide = frameWith(doc(block(40, 'width:250px')), { width: 400, height: 300 })
+    expect(texts(await fit(wide, { fit_to_content: 'width', height: 180 }))).toContain('now 250px wide')
+    expect(wide).toMatchObject({ width: 250, height: 180 })
+
+    /* text that wraps at the frame's width already needs all of it: nothing narrows or grows */
+    const prose = frameWith(doc(`<p style="margin:0">${'Copy that wraps at any width it is given. '.repeat(30)}</p>`))
+    await fit(prose, { fit_to_content: 'width' })
+    expect(prose.width).toBe(400)
+
+    /* a positioned layer past its parent counts; one past a sideways clipper does not */
+    const tagged = frameWith(
+      doc(
+        '<div style="position:relative;width:100px;height:40px"><span style="position:absolute;left:100px;width:50px;height:10px"></span></div>' +
+          '<div style="position:relative;width:80px;height:40px;overflow-x:clip"><span style="position:absolute;left:0;width:300px;height:10px"></span></div>',
+      ),
+    )
+    await fit(tagged, { fit_to_content: 'width' })
+    expect(tagged.width).toBe(150)
+  }, 60_000)
+
+  it('accounts for invisible elements when they create real document overflow', async () => {
+    const frame = frameWith(
+      doc(block(100) + '<nav style="position:absolute;top:0;height:700px;width:10px;visibility:hidden"></nav>'),
+    )
+    expect((await fit(frame)).isError).toBeFalsy()
+    expect(frame.height).toBe(700)
+  }, 60_000)
+
+  it('follows the last responsive width and verifies the requested axes', async () => {
+    const html = doc(
+      '<style>.b{width:100px;height:20px}@media(max-width:100px){.b{width:180px}}@media(min-width:170px) and (max-width:190px){.b{width:250px}}@media(min-width:240px) and (max-width:260px){.b{width:320px}}</style><div class="b"></div>',
+    )
+    for (const axes of ['width', 'both']) {
+      const frame = frameWith(html)
+      expect((await fit(frame, { fit_to_content: axes })).isError).toBeFalsy()
+      expect(frame).toMatchObject({ width: 320, height: axes === 'both' ? 20 : 300 })
+    }
+    const wide = frameWith(doc('<div style="width:700px;height:100px"></div>'))
+    expect((await fit(wide, { fit_to_content: 'width', name: 'resized' })).isError).toBe(true)
+    expect(wide).toMatchObject({ width: 400, name: 'Fit' })
+  }, 60_000)
+
+  it('rejects candidates that overflow only on a fresh load at the final size', async () => {
+    for (const [axes, script] of [
+      ['height', 'box.style.height = (innerHeight === 200 ? 900 : 200) + "px"'],
+      ['width', 'box.style.width = (innerWidth === 200 ? 350 : 200) + "px"'],
+      ['both', 'box.style.width = (innerWidth === 200 && innerHeight === 100 ? 350 : 200) + "px"'],
+    ]) {
+      const frame = frameWith(doc('<div id="box" style="height:100px"></div><script>' + script + '</script>'))
+      const result = await fit(frame, { fit_to_content: axes, name: 'resized' })
+      expect(result.isError, axes).toBe(true)
+      expect(texts(result)).toContain('overflows when loaded')
+      expect(frame).toMatchObject({ width: 400, height: 300, name: 'Fit' })
+    }
+  }, 60_000)
+
+  it('loads tall frames above the inspection viewport cap for a width fit', async () => {
+    const frame = frameWith(
+      doc('<div id="box"></div><script>box.style.width = innerHeight > 4000 ? "300px" : "100px"</script>'),
+    )
+    expect((await fit(frame, { fit_to_content: 'width', height: 5000 })).isError).toBeFalsy()
+    expect(frame.width).toBe(300)
+  }, 60_000)
+
+  it('hugs to what a media query lays out at the narrower width', async () => {
+    const frame = frameWith(
+      doc(
+        '<style>.box{width:200px;height:10px}@media (max-width:300px){.box{width:280px}}</style><div class="box"></div>',
+      ),
+    )
+    await fit(frame, { fit_to_content: 'width' })
+    expect(frame.width).toBe(280)
+  }, 60_000)
+
+  it('hugs the width at the height the same call sets', async () => {
+    const frame = frameWith(
+      doc(
+        '<style>.box{width:120px;height:10px}@media (max-height:200px){.box{width:280px}}</style><div class="box"></div>',
+      ),
+    )
+    await fit(frame, { fit_to_content: 'width', height: 180 })
+    expect([frame.width, frame.height]).toEqual([280, 180])
+  }, 60_000)
+
+  it('refuses a width fit when the height changed while it was measured', async () => {
+    const frame = frameWith(doc(block(100)))
+    const measuring = holdNextMeasure()
+    const pending = fit(frame, { fit_to_content: 'width' })
+    await measuring.reached
+    actions.updateFrame(frame.id, { height: 500 }, agent())
+    measuring.release()
+    const result = await pending
+    expect(result.isError).toBe(true)
+    expect(texts(result)).toContain('changed while it was measured')
+    expect([frame.width, frame.height]).toEqual([400, 500])
+  }, 60_000)
+
+  it('loads the page at the height the same call sets, for a script that reads it once', async () => {
+    const frame = frameWith(
+      doc(
+        '<div id="b" style="height:10px"></div><script>document.getElementById("b").style.width = innerHeight <= 200 ? "280px" : "120px"</script>',
+      ),
+    )
+    await fit(frame, { fit_to_content: 'width', height: 180 })
+    expect([frame.width, frame.height]).toEqual([280, 180])
+  }, 60_000)
+
+  it('hugs the width again at the height "both" settles on', async () => {
+    const frame = frameWith(
+      doc(
+        '<style>.box{width:120px;height:180px}@media (max-height:200px){.box{width:280px}}</style><div class="box"></div>',
+      ),
+    )
+    await fit(frame, { fit_to_content: 'both' })
+    expect([frame.width, frame.height]).toEqual([280, 180])
+  }, 60_000)
+
+  it('settles "both" again when the re-hugged width changes the height', async () => {
+    /* hugged at 300 tall it is 120 wide and settles 180 tall; there it is 280 wide, and at 280
+       wide it is 100 tall */
+    const frame = frameWith(
+      doc(
+        '<style>.box{width:120px;height:180px}@media (max-height:200px){.box{width:280px}}@media (min-width:200px){.box{height:100px}}</style><div class="box"></div>',
+      ),
+    )
+    await fit(frame, { fit_to_content: 'both' })
+    expect([frame.width, frame.height]).toEqual([280, 100])
+  }, 60_000)
+
+  it('reads again which root heights follow the viewport when "both" changes the width', async () => {
+    /* at 120 wide the body is 100vh and let go of; re-hugged at 180 tall the box is 280 wide, where
+       a media query holds the body at 250px and centres the box in it */
+    const frame = frameWith(
+      doc(
+        '<style>body{height:100vh}.box{width:120px;height:180px}@media (min-width:200px){body{height:250px}}@media (max-height:260px){.box{width:280px}}</style><div class="box"></div>',
+        'margin:0;display:flex;flex-direction:column;justify-content:center',
+      ),
+    )
+    await fit(frame, { fit_to_content: 'both' })
+    expect([frame.width, frame.height]).toEqual([280, 250])
+  }, 60_000)
+
+  it('refuses "both" when the width and height keep moving each other', async () => {
+    const frame = frameWith(doc('<div style="width:calc(100px + 50vh);height:calc(100px + 50vw)"></div>'), {
+      width: 600,
+      height: 300,
+    })
+    const result = await fit(frame, { fit_to_content: 'both' })
+    expect(result.isError).toBe(true)
+    expect(texts(result)).toContain('keep changing each other')
+    expect([frame.width, frame.height]).toEqual([600, 300])
+  }, 60_000)
+
+  it('hugs a hug-height layout at the frame height, after a height measure released the body', async () => {
+    const frame = frameWith(
+      '<!doctype html><html style="height:100%"><body style="margin:0;height:100%"><div style="height:100%;display:flex;width:fit-content"><div style="height:100%;aspect-ratio:1/1"></div><div style="width:120px;height:200px"></div></div></body></html>',
+      { width: 600, height: 300 },
+    )
+    await fit(frame, { fit_to_content: 'both' })
+    expect([frame.width, frame.height]).toEqual([320, 200])
+  }, 60_000)
+
+  it('keeps a body height set in px', async () => {
+    const frame = frameWith(
+      doc(
+        '<div style="width:100px;height:100px"></div>',
+        'margin:0;height:600px;display:flex;align-items:center;justify-content:center',
+      ),
+    )
+    await fit(frame)
+    expect(frame.height).toBe(600)
+  }, 60_000)
+
+  it('shrinks a min-height:100vh page whose parts are in vh to where it holds', async () => {
+    const frame = frameWith(
+      doc('<main style="min-height:100vh"><div style="height:50vh"></div><div style="height:200px"></div></main>'),
+      { height: 900 },
+    )
+    await fit(frame)
+    expect(frame.height).toBe(400)
+  }, 60_000)
+
+  it('cuts a pseudo-element where its own element clips sideways, and hugs a right-to-left page', async () => {
+    const clipped = frameWith(
+      doc(
+        '<style>.c{position:relative;width:80px;height:40px;overflow-x:clip}.c::after{content:"";position:absolute;left:0;top:0;width:300px;height:10px}</style><div class="c"></div>',
+      ),
+    )
+    await fit(clipped, { fit_to_content: 'width' })
+    expect(clipped.width).toBe(80)
+
+    const rtl = frameWith(
+      '<!doctype html><html dir="rtl"><body style="margin:0"><div style="width:150px;height:40px"></div></body></html>',
+    )
+    await fit(rtl, { fit_to_content: 'width' })
+    expect(rtl.width).toBe(150)
+  }, 60_000)
+
+  it('keeps a card that a narrower media query sets to width:100%', async () => {
+    const frame = frameWith(
+      doc(
+        '<style>.card{width:320px;box-sizing:border-box;padding:16px}@media (max-width:360px){.card{width:100%}}</style><div class="card">Title</div>',
+      ),
+      { width: 600 },
+    )
+    await fit(frame, { fit_to_content: 'width' })
+    expect(frame.width).toBe(320)
+  }, 60_000)
+
+  it('hugs again while each wider layout sets off a wider one', async () => {
+    const frame = frameWith(
+      doc(
+        '<style>.box{width:200px;height:20px}@media (max-width:250px){.box{width:280px}}@media (min-width:260px) and (max-width:320px){.box{width:360px}}</style><div class="box"></div>',
+      ),
+    )
+    await fit(frame, { fit_to_content: 'width' })
+    expect(frame.width).toBe(360)
+  }, 60_000)
+
+  it('keeps a viewport-tall screen whose padding or border outlasts a tiny viewport', async () => {
+    const screen = (inner: string, style: string) =>
+      frameWith(doc(`<div style="box-sizing:border-box;height:100vh;${style}">${inner}</div>`), {
+        width: 800,
+        height: 900,
+      })
+    const hero = screen(
+      '<h1 style="margin:0;font-size:32px;line-height:40px">Welcome</h1>',
+      'padding:48px;display:flex;align-items:center;justify-content:center',
+    )
+    const framed = screen('<h1>App</h1><p>Content</p>', 'border:1px solid #ccc;overflow:hidden')
+    const tall = screen('<div style="height:55vh"></div>', 'padding:40px')
+    for (const frame of [hero, framed, tall]) {
+      const result = await fit(frame)
+      expect(result.isError).toBeFalsy()
+      expect(frame.height).toBe(900)
+    }
+  }, 60_000)
+
+  it('takes a min-height breakpoint at its own height, not a px under it', async () => {
+    const frame = frameWith(
+      doc('<style>.p{height:520px}@media (min-height:600px){.p{height:600px}}</style><div class="p"></div>'),
+      { height: 800 },
+    )
+    await fit(frame)
+    expect(frame.height).toBe(600)
+  }, 60_000)
+
+  it('keeps a root height set by any rule in a fixed length, and lets go of one that follows the viewport', async () => {
+    const fitted = async (html: string, height = 300) => {
+      const frame = frameWith(html, { height })
+      await fit(frame)
+      return frame.height
+    }
+    const box = '<div style="width:100px;height:100px"></div>'
+    const page = (css: string, html = '') =>
+      `<!doctype html><html${html}><head><style>${css}</style></head><body style="margin:0">${box}</body></html>`
+    expect(await fitted(page('@layer base{body{height:600px}}'))).toBe(600)
+    expect(await fitted(page('body{height:calc(500px + 6.25rem)!important}body{height:100vh}'))).toBe(600)
+    expect(await fitted(page('body{height:600px}@media (max-width:500px){body{height:100vh}}'), 900)).toBe(100)
+    /* body at 100% of a root fixed in px is fixed too: its 50% child keeps its share */
+    expect(
+      await fitted(
+        '<!doctype html><html style="height:600px"><body style="margin:0;height:100%"><div style="height:50%"></div><div style="height:500px"></div></body></html>',
+      ),
+    ).toBe(800)
+  }, 60_000)
+
+  it('hugs at the frame height before resize handlers run, after a height measure', async () => {
+    const frame = frameWith(
+      '<!doctype html><html style="height:100%"><body style="margin:0;height:100%"><div id="box" style="height:200px"></div><div style="position:absolute;top:0;left:0;width:10px;height:300px"></div><script>const sync = () => { document.getElementById("box").style.width = document.body.clientHeight + "px" }; sync(); addEventListener("resize", sync)</script></body></html>',
+      { width: 600, height: 400 },
+    )
+    await fit(frame, { fit_to_content: 'both' })
+    expect([frame.width, frame.height]).toEqual([300, 300])
+  }, 60_000)
+
+  it('counts what shows past a box that clips one axis only', async () => {
+    const frame = frameWith(
+      doc(
+        '<style>.c{position:relative;width:80px;height:40px;overflow-y:clip;overflow-x:visible}.c::after{content:"";position:absolute;left:0;top:0;width:300px;height:20px}</style><div class="c"></div>',
+      ),
+    )
+    await fit(frame, { fit_to_content: 'width' })
+    expect(frame.width).toBe(300)
+  }, 60_000)
+
   it('refuses a fit when the design changed while it was measured', async () => {
     const frame = frameWith(doc(block(500)))
     const measuring = holdNextMeasure()
@@ -367,43 +712,49 @@ describe.skipIf(!findBrowserPath())('fit_height in a browser', () => {
       canvas_id: canvasId,
       name: 'Created',
       html: doc(block(333)),
-      fit_height: true,
+      fit_to_content: 'height',
     })
     expect(created.isError).toBeFalsy()
     const { frame } = JSON.parse(created.content[0]!.text!) as { frame: { id: string; height: number } }
     expect(frame.height).toBe(333)
     expect(created.content[1]!.text).toContain('now 333px tall')
 
-    const set = await callTool('set_frame_html', { frame_id: frame.id, html: doc(block(512)), fit_height: true })
+    const set = await callTool('set_frame_html', {
+      frame_id: frame.id,
+      html: doc(block(512)),
+      fit_to_content: 'height',
+    })
     expect(set.isError).toBeFalsy()
     expect(store.getFrame(frame.id)!.height).toBe(512)
     expect(set.content[1]!.text).toContain('now 512px tall')
   }, 60_000)
 
-  it('sends the write before measuring, and never jumps a playback ahead', async () => {
-    const html = doc(block(333) + `<p>${'A design long enough to play back over a few ticks. '.repeat(200)}</p>`)
-    const result = await callTool('create_frame', { canvas_id: canvasId, name: 'Played', html, fit_height: true })
+  it('delivers the write before the browser wait and keeps metadata broadcasts at the current playback position', async () => {
+    const measuring = holdNextMeasure()
+    const pending = callTool('create_frame', {
+      canvas_id: canvasId,
+      name: 'Played',
+      html: doc(block(333)),
+      fit_to_content: 'height',
+    })
+    await measuring.reached
+    try {
+      const created = sent.find((message) => message.type === 'frame:created')?.frame
+      expect(created).toBeDefined()
+      const frame = store.getFrame(created!.id)!
+      const before = sent.length
+      actions.updateFrame(frame.id, { height: frame.height }, agent())
+      actions.setFrameApproval(frame.id, true, { id: OWNER, name: 'Fit Owner' })
+      actions.restackFrames(canvasId, [{ id: frame.id, z: 99 }], agent())
+      const updates = sent.slice(before).filter((message) => message.type === 'frame:updated')
+      expect(updates).toHaveLength(3)
+      for (const update of updates) expect(update.frame!.html.length).toBeLessThan(frame.html.length)
+    } finally {
+      measuring.release()
+    }
+    const result = await pending
     expect(result.isError).toBeFalsy()
-    const { frame } = JSON.parse(result.content[0]!.text!) as { frame: { height: number } }
-    const created = sent.findIndex((message) => message.type === 'frame:created')
-    const resized = sent.findIndex(
-      (message) => message.type === 'frame:updated' && message.frame?.height === frame.height,
-    )
-    expect(created).toBeGreaterThanOrEqual(0)
-    expect(resized).toBeGreaterThan(created)
-    /* the playback is still running: the resize carries what viewers have been shown, not the whole design */
-    const stored = store.getFrame(sent[resized]!.frame!.id)!.html
-    expect(sent[resized]!.frame!.html.length).toBeLessThan(stored.length)
-    /* a sign-off mid-playback does not jump it ahead either */
-    const before = sent.length
-    actions.setFrameApproval(sent[resized]!.frame!.id, true, { id: OWNER, name: 'Fit Owner' })
-    const approved = sent.slice(before).find((message) => message.type === 'frame:updated')
-    expect(approved?.frame?.html.length).toBeLessThan(stored.length)
-    /* nor does a restack */
-    const restacking = sent.length
-    actions.restackFrames(canvasId, [{ id: sent[resized]!.frame!.id, z: 99 }], agent())
-    const restacked = sent.slice(restacking).find((message) => message.type === 'frame:updated')
-    expect(restacked?.frame?.html.length).toBeLessThan(stored.length)
+    expect(result.content[1]!.text).toContain('now 333px tall')
   }, 60_000)
 
   it('sends a frame mid-stream healed when only its details change', async () => {
