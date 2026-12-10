@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -19,10 +20,12 @@ import { getIdentity } from '../lib/identity'
 import { renameComponent, rootPartKey } from '../lib/components'
 import {
   ancestorsOf,
-  buildLayerTree,
   filterLayers,
+  holdingLayerTrees,
   holdsChildren,
+  layerTreeOf,
   outermostSelectors,
+  releaseLayerTrees,
   type DropPlace,
   type DropTarget,
   type LayerNode,
@@ -109,18 +112,6 @@ function rowKey(frameId: string, selector: string) {
   return `${frameId}|${selector}`
 }
 
-/* one parse per frame html, shared between the search filter and the rows —
-   keyed by id and checked against the html, so a drag (a new frame object,
-   same html) never re-parses */
-const treeCache = new Map<string, { html: string; tree: LayerNode[] }>()
-function frameTree(frame: Frame): LayerNode[] {
-  const hit = treeCache.get(frame.id)
-  if (hit && hit.html === frame.html) return hit.tree
-  const tree = buildLayerTree(frame.html)
-  treeCache.set(frame.id, { html: frame.html, tree })
-  return tree
-}
-
 /** One visible line of the tree. The list is flat so the arrow keys can walk
  *  it, and every element row knows its parent for ← — and whether something
  *  above it is hidden, since a hidden box takes its contents with it. */
@@ -195,7 +186,7 @@ function targetOf(row: VisibleRow, place: DropPlace): DropTarget {
 function visibleRows(frames: Frame[], query: string, expanded: Set<string>): VisibleRow[] {
   const rows: VisibleRow[] = []
   for (const frame of [...frames].reverse()) {
-    const tree = query ? filterLayers(frameTree(frame), query) : null
+    const tree = query ? filterLayers(layerTreeOf(frame), query) : null
     if (query && !frame.name.toLowerCase().includes(query) && tree?.length === 0) continue
     const walk = (list: LayerNode[], depth: number, parentKey: string, dim: boolean) => {
       for (const node of list) {
@@ -207,7 +198,7 @@ function visibleRows(frames: Frame[], query: string, expanded: Set<string>): Vis
     }
     /* a standalone element is its one layer, at the root */
     const standalone = standaloneSelector(frame)
-    const shape = standalone ? (tree ?? frameTree(frame)).find((n) => n.selector === standalone) : undefined
+    const shape = standalone ? (tree ?? layerTreeOf(frame)).find((n) => n.selector === standalone) : undefined
     if (standalone && shape) {
       const key = rowKey(frame.id, shape.selector)
       const open = shape.children.length > 0 && (!!query || expanded.has(key))
@@ -226,7 +217,7 @@ function visibleRows(frames: Frame[], query: string, expanded: Set<string>): Vis
       continue
     }
     const open = !!query || expanded.has(frame.id)
-    const nodes = open ? (tree ?? frameTree(frame)) : []
+    const nodes = open ? (tree ?? layerTreeOf(frame)) : []
     rows.push({ kind: 'frame', key: frame.id, frame, open, empty: open && nodes.length === 0 })
     walk(nodes, 1, frame.id, !!frame.hidden)
   }
@@ -309,7 +300,7 @@ export function LayersPanel({
     if (selectedElement) {
       const { frameId, selector } = selectedElement
       const frame = frames.find((f) => f.id === frameId)
-      const above = frame ? (ancestorsOf(frameTree(frame), selector) ?? []) : []
+      const above = frame ? (ancestorsOf(layerTreeOf(frame), selector) ?? []) : []
       setExpanded((prev) => {
         const next = new Set(prev).add(frameId)
         for (const node of above) next.add(rowKey(frameId, node.selector))
@@ -337,7 +328,13 @@ export function LayersPanel({
   }
 
   const q = query.trim().toLowerCase()
-  const rows = useMemo(() => visibleRows(frames, q, expanded), [frames, q, expanded])
+  /* the panel holds the trees its rows show, so a read of one frame elsewhere never drops them */
+  const holder = useId()
+  const rows = useMemo(
+    () => holdingLayerTrees(holder, () => visibleRows(frames, q, expanded)),
+    [holder, frames, q, expanded],
+  )
+  useEffect(() => () => releaseLayerTrees(holder), [holder])
   useEffect(() => {
     rowsRef.current = rows
   }, [rows])
@@ -472,7 +469,7 @@ export function LayersPanel({
         /* the band edges mean "beside it, at the root"; the rest is "into it" */
         if (row.kind === 'frame' && fraction < EDGE_BAND) return restackAt(dragged, group, row, 0)
         if (row.kind === 'frame' && !row.open && fraction > 1 - EDGE_BAND) return restackAt(dragged, group, row, 1)
-        if (!takesLayers(row.frame, frameTree(row.frame).length > 0)) return null
+        if (!takesLayers(row.frame, layerTreeOf(row.frame).length > 0)) return null
         return { key: row.key, place: dropOver(row, fraction) }
       }
       return row || inList ? restackAt(dragged, group, row, fraction) : null
@@ -489,7 +486,7 @@ export function LayersPanel({
          layers — out of a frame onto the canvas stays a single layer's
          gesture for now, so it draws no line */
       if (row.kind === 'node' && !!row.standalone) return null
-      if (row.frame.id !== dragged.frame.id && !takesLayers(row.frame, frameTree(row.frame).length > 0)) return null
+      if (row.frame.id !== dragged.frame.id && !takesLayers(row.frame, layerTreeOf(row.frame).length > 0)) return null
       if (
         row.kind === 'node' &&
         row.frame.id === dragged.frame.id &&
@@ -512,7 +509,7 @@ export function LayersPanel({
       return { key: row.key, place: 'root' }
     /* a standalone element is one shape, not a box for others */
     if (standalone) return null
-    if (row.frame.id !== dragged.frame.id && !takesLayers(row.frame, frameTree(row.frame).length > 0)) return null
+    if (row.frame.id !== dragged.frame.id && !takesLayers(row.frame, layerTreeOf(row.frame).length > 0)) return null
     if (row.kind === 'node' && row.frame.id === dragged.frame.id && holds(dragged.node, row.node.selector)) return null
     return { key: row.key, place: dropOver(row, fraction) }
   }

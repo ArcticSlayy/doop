@@ -19,7 +19,7 @@ import { currentRunnerPick, useRunnerPick } from '../lib/runnerPick'
 import { resolveRunnerPick } from '../../shared/agentRunner'
 import { AGENT_ROLES, DEFAULT_ROLE_ID, mentionedRoles } from '../../shared/agents'
 import { LayerKindIcon } from './LayerKindIcon'
-import { buildLayerTree, findLayer, layerName } from '../lib/layers'
+import { findLayer, layerName, layerTreeOf } from '../lib/layers'
 import type { CardScope, CardTarget } from '../../shared/types'
 import { exceedsCardTargetLimit, MAX_CARD_TARGETS, scopeFromTargets } from '../../shared/cardScope'
 import type { LayerKind } from '../lib/layers'
@@ -251,7 +251,7 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
       return { scope, label, kind: selectedElement ? 'box' : 'frame' }
     }
     if (!selectedElement) return { scope, label: frame.name, kind: 'frame' }
-    const node = findLayer(buildLayerTree(frame.html), selectedElement.selector)
+    const node = findLayer(layerTreeOf(frame), selectedElement.selector)
     return {
       scope,
       label: node ? layerName(node) : (selectedElement.selector.split(' > ').at(-1) ?? ''),
