@@ -403,6 +403,9 @@ function handle(msg: ServerMessage) {
     case 'team':
       s.setTeamLocal(msg.team)
       break
+    case 'frame-statuses':
+      s.setFrameStatusesLocal(msg.statuses)
+      break
     case 'reference':
       s.setReferenceLocal(msg.id, msg.reference)
       break

@@ -109,6 +109,7 @@ import { startMcpTokenPrune } from './mcpTokens.ts'
 import { consentClient, legacyOAuthRequest, MCP_SCOPES, OAuthRequestError } from './mcpOAuth.ts'
 import { integrationsRouter, relayDesktopCallback } from './integrations.ts'
 import { extensions } from './extensions.ts'
+import { isSignOff, requestedStatus } from '../shared/frameStatuses.ts'
 import * as workspaces from './workspaces.ts'
 import * as folders from './folders.ts'
 import { folderRouter } from './folderRoutes.ts'
@@ -521,7 +522,7 @@ function release(ws: WebSocket) {
 /* a canvas's owner, link, workspace, folder or invites changed (server/store.ts): its room is
    decided again, and only then hears its new team, so a connection that lost access never does */
 store.onAccessChanged((canvasId, teamChanged) => {
-  void refreshRoomRoles(canvasId).then(() => teamChanged && actions.announceTeam(canvasId))
+  void refreshRoomRoles(canvasId).then(() => teamChanged && actions.announceScopeChange(canvasId))
 })
 
 /* A change made in the database itself has nobody to announce it: every 30 s every open room is
@@ -603,6 +604,7 @@ function sharingClosed(canvasId: string): Promise<void> {
   return refreshRoomRoles(canvasId)
 }
 workspaces.onCanvasSharingClosed(sharingClosed)
+workspaces.onFrameStatusesChanged(actions.broadcastFrameStatuses)
 
 /* Who may see what inside a workspace changed (a folder's sharing, a group, a
    member's role or departure, its approval setting): every open room hears each
@@ -2068,7 +2070,21 @@ app.get('/api/canvases/:id', async (req, res) => {
   if (!role) return res.status(403).json({ error: ROLE_DENIED.view })
   const c = store.getCanvas(req.params.id)
   if (!c) return res.status(404).json({ error: 'not found' })
-  res.json({ ...withWireComponents(c), role, approver, landingPageId: landingPageOf(c), team: teamOfCanvas(c) })
+  res.json({
+    ...withWireComponents(c),
+    role,
+    approver,
+    landingPageId: landingPageOf(c),
+    team: teamOfCanvas(c),
+    frameStatuses: workspaces.frameStatusesOf(c.workspaceId),
+  })
+})
+
+/* The statuses a canvas's frames can be in: its workspace's, or the defaults.
+   The automation editor reads them for the canvas an approval trigger watches. */
+app.get('/api/canvases/:id/frame-statuses', async (req, res) => {
+  const c = await requireCanvas(req, res, req.params.id, 'view')
+  if (c) res.json({ statuses: workspaces.frameStatusesOf(c.workspaceId) })
 })
 
 /* A workspace's admins can keep its canvases to the team (Workspace → General →
@@ -3645,6 +3661,9 @@ app.patch(
   }),
 )
 
+/* A frame's status. `statusId` names one of the canvas's statuses (its
+   workspace's, shared/frameStatuses.ts); the older `status: ready_for_dev |
+   draft` is read as the first approved / first draft status. */
 app.put(
   '/api/frames/:id/approval',
   writeRoute(async (req, res) => {
@@ -3653,18 +3672,18 @@ app.put(
     const canvas = store.getCanvas(current.canvasId)
     if (!canvas || !(await canApproveCanvas(req.user!.id, canvas)))
       return res.status(403).json({ error: 'not_approver', message: 'only approvers can approve frames here' })
-    const { status, expectedUpdatedAt } = req.body ?? {}
+    const { status, statusId, expectedUpdatedAt } = req.body ?? {}
     if (expectedUpdatedAt === undefined)
-      return res.status(400).json({ error: 'expectedUpdatedAt is required to approve the reviewed version' })
-    if (status !== 'ready_for_dev' && status !== 'draft')
-      return res.status(400).json({ error: 'status must be ready_for_dev or draft' })
-    if (status === 'ready_for_dev' && actions.isFrameStreaming(current.id))
-      return res.status(409).json({ error: 'Wait for the design to finish before approving it.' })
+      return res.status(400).json({ error: 'expectedUpdatedAt is required to set the reviewed version’s status' })
+    const target = requestedStatus(actions.frameStatusesFor(current.canvasId), { statusId, status })
+    if (!target) return res.status(400).json({ error: 'statusId must be one of this canvas’s frame statuses' })
+    if (isSignOff(target.category) && actions.isFrameStreaming(current.id))
+      return res.status(409).json({ error: 'Wait for the design to finish before signing it off.' })
     res.json(
       await runCanvasWrite(current.canvasId, {
         type: 'set-approval',
         frameId: current.id,
-        ready: status === 'ready_for_dev',
+        status: target,
         user: { id: req.user!.id, name: req.user!.name },
         ...versionCheck(expectedUpdatedAt),
       }),
@@ -4384,7 +4403,13 @@ async function joinAsGuest(
   } = opened.canvas
   send(ws, {
     type: 'init',
-    canvas: { ...shown, role, landingPageId: landingPageOf(canvas), team: teamOfCanvas(canvas) },
+    canvas: {
+      ...shown,
+      role,
+      landingPageId: landingPageOf(canvas),
+      team: teamOfCanvas(canvas),
+      frameStatuses: workspaces.frameStatusesOf(canvas.workspaceId),
+    },
     loadedPageIds: opened.loadedPageIds,
     presences: [
       ...room(canvasId)
@@ -4570,6 +4595,7 @@ wss.on('connection', (ws, upgradeReq) => {
             approver: approver && !silent,
             landingPageId: landingPageOf(canvas),
             team: teamOfCanvas(canvas),
+            frameStatuses: workspaces.frameStatusesOf(canvas.workspaceId),
           },
           loadedPageIds: opened.loadedPageIds,
           presences: [...others, ...agents],

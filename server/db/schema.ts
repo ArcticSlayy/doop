@@ -14,6 +14,7 @@ import {
 import { sql } from 'drizzle-orm'
 import { open, seal } from '../secretBox.ts'
 import type { CanvasGuide, CanvasPageInfo, FrameApproval } from '../../shared/types.ts'
+import type { FrameStatus } from '../../shared/frameStatuses.ts'
 import type { AutomationRunState, AutomationTrigger, Schedule, Step } from '../../shared/automations.ts'
 import type { StorybookRunResult, StorybookSourceComponent } from '../../shared/storybookSource.ts'
 import type {
@@ -141,6 +142,8 @@ export const workspaces = pgTable('workspaces', {
   /** 'off': no canvas in it may be shared by link or listed in the Community
    *  gallery; null allows both (each canvas's owner decides) */
   linkSharing: text('link_sharing'),
+  /** its frame statuses (shared/frameStatuses.ts); null uses the defaults */
+  frameStatuses: jsonb('frame_statuses').$type<FrameStatus[]>(),
   /** 'approvers': only folder approvers and the owner/admins mark frames
    *  approved; null is everyone who can edit the canvas */
   approvals: text('approvals'),

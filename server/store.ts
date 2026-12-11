@@ -1,5 +1,6 @@
 import { nanoid } from 'nanoid'
 import { canvasPages, copyPageName, framePageId, pageFrames } from '../shared/pages.ts'
+import { isApproved, reopenedRecord } from '../shared/frameStatuses.ts'
 import * as persist from './db/persist.ts'
 import type { CanvasRole, LinkAccess } from '../shared/canvasRole.ts'
 import { isCanvasElementHtml, pickPreviewFrame } from '../shared/canvasPreview.ts'
@@ -1818,9 +1819,7 @@ class Store {
     Object.assign(frame, patch)
     if (patch.z !== undefined) c.frames.sort(byStack)
     // All writers (including streams, sync and restores) invalidate sign-off.
-    if (designChanged && frame.approval?.status === 'ready_for_dev') {
-      frame.approval = { ...frame.approval, status: 'needs_review' }
-    }
+    if (designChanged && frame.approval && isApproved(frame.approval)) frame.approval = reopenedRecord(frame.approval)
     // Also serves as the optimistic-save version, including writes in the same millisecond.
     // An annotation moves the version a step and leaves the author: nobody edited the design.
     frame.updatedAt = opts.annotation ? frame.updatedAt + 1 : Math.max(Date.now(), frame.updatedAt + 1)
