@@ -20,9 +20,9 @@ const ready: Frame['approval'] = {
   approvedFrameUpdatedAt: 0,
 }
 
-/* A frame's right-click menu names what Hide, Lock and Ready for dev will do to its group: the selection when the
+/* A frame's right-click menu names what Hide, Lock and Set status will do to its group: the selection when the
    frame is in it, otherwise the frame alone. */
-describe.skipIf(!findBrowserPath())("a frame menu's Hide, Lock and Ready for dev items", () => {
+describe.skipIf(!findBrowserPath())("a frame menu's Hide, Lock and Set status items", () => {
   const pages = pagePerTest()
   let page: Page
   beforeEach(async () => {
@@ -57,23 +57,23 @@ describe.skipIf(!findBrowserPath())("a frame menu's Hide, Lock and Ready for dev
   }
 
   it('acts on the frame alone when nothing is selected', async () => {
-    expect(await menuLabels(title('One'))).toEqual(expect.arrayContaining(['Hide', 'Lock', 'Move to draft']))
-    expect(await menuLabels(title('Three'))).toEqual(expect.arrayContaining(['Hide', 'Unlock', 'Mark ready for dev']))
+    expect(await menuLabels(title('One'))).toEqual(expect.arrayContaining(['Hide', 'Lock', 'Set status']))
+    expect(await menuLabels(title('Three'))).toEqual(expect.arrayContaining(['Hide', 'Unlock', 'Set status']))
   })
 
   it('acts on the whole selection from a frame in it, and on the frame alone from one outside it', async () => {
     await selectOneAndTwo()
     expect(await menuLabels(title('One'))).toEqual(
-      expect.arrayContaining(['Hide 2 frames', 'Lock 2 frames', 'Mark ready for dev']),
+      expect.arrayContaining(['Hide 2 frames', 'Lock 2 frames', 'Set status of 2 frames']),
     )
-    expect(await menuLabels(title('Three'))).toEqual(expect.arrayContaining(['Hide', 'Unlock', 'Mark ready for dev']))
+    expect(await menuLabels(title('Three'))).toEqual(expect.arrayContaining(['Hide', 'Unlock', 'Set status']))
   })
 
   it('acts on the same groups from a Layers row', async () => {
     expect(await menuLabels('[data-row-key="four"]')).toEqual(expect.arrayContaining(['Show', 'Lock']))
     await selectOneAndTwo()
     expect(await menuLabels('[data-row-key="two"]')).toEqual(
-      expect.arrayContaining(['Hide 2 frames', 'Lock 2 frames', 'Mark ready for dev']),
+      expect.arrayContaining(['Hide 2 frames', 'Lock 2 frames', 'Set status of 2 frames']),
     )
   })
 })

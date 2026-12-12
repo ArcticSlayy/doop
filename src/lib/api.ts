@@ -6,6 +6,7 @@ import { beginFrameSave } from './frameSaves'
 import { COMPOSES_HEADER } from '../../shared/frameCompose'
 import { frameSource } from './frameCompose'
 import type { StackWrite } from '../../shared/frameStack'
+import type { FrameStatus } from '../../shared/frameStatuses'
 import type {
   CliAgentId,
   CliAgentPreference,
@@ -929,11 +930,14 @@ export const api = {
     req<Frame[]>(`/api/canvases/${canvasId}/stack`, { method: 'PUT', body: JSON.stringify({ frames }) }),
   deleteFrame: (frameId: string, expectedUpdatedAt?: number) =>
     req('/api/frames/' + frameId, { method: 'DELETE', body: JSON.stringify({ expectedUpdatedAt, actor: actor() }) }),
-  setFrameApproval: (frameId: string, status: 'ready_for_dev' | 'draft', expectedUpdatedAt: number) =>
+  /* a frame's status: one of its canvas's frame statuses (shared/frameStatuses.ts) */
+  setFrameStatus: (frameId: string, statusId: string, expectedUpdatedAt: number) =>
     req<Frame>(`/api/frames/${frameId}/approval`, {
       method: 'PUT',
-      body: JSON.stringify({ status, expectedUpdatedAt }),
+      body: JSON.stringify({ statusId, expectedUpdatedAt }),
     }),
+  canvasFrameStatuses: (canvasId: string) =>
+    req<{ statuses: FrameStatus[] }>(`/api/canvases/${canvasId}/frame-statuses`),
   /* design history: the states earlier edits replaced, newest first (no HTML) */
   frameVersions: (frameId: string) => req<FrameVersionInfo[]>(`/api/frames/${frameId}/versions`),
   frameVersion: (frameId: string, versionId: string) =>
@@ -1114,6 +1118,12 @@ export const api = {
     req<WorkspaceSummary>(`/api/workspaces/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   setLibraryPublish: (id: string, libraryPublish: LibraryPublishPolicy) =>
     req<WorkspaceSummary>(`/api/workspaces/${id}`, { method: 'PATCH', body: JSON.stringify({ libraryPublish }) }),
+  /* the workspace's frame statuses; null goes back to the defaults */
+  setWorkspaceFrameStatuses: (id: string, statuses: readonly FrameStatus[] | null) =>
+    req<WorkspaceSummary>(`/api/workspaces/${id}/frame-statuses`, {
+      method: 'PUT',
+      body: JSON.stringify({ statuses }),
+    }),
   setLinkSharing: (id: string, linkSharing: LinkSharingPolicy) =>
     req<WorkspaceSummary>(`/api/workspaces/${id}`, { method: 'PATCH', body: JSON.stringify({ linkSharing }) }),
   setApprovals: (id: string, approvals: ApprovalPolicy) =>
