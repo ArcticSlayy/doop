@@ -131,7 +131,7 @@ import { createImportedWebpageFrame } from './webpageImport.ts'
 import { refundUnlessDone } from './chargedWork.ts'
 import { RendererBusyError } from './renderBrowser.ts'
 import { reportError } from './errorReports.ts'
-import { getAsset, reconcileAssetRefs, beginTicketUpload, endTicketUpload, createAsset } from './assets.ts'
+import { getAsset, reconcileAssetRefs, beginTicketUpload, endTicketUpload, createAsset, storeAsset } from './assets.ts'
 import * as ingest from './ingest.ts'
 import * as agentKeys from './agentKeys.ts'
 import * as mcpConnections from './mcpConnections.ts'
@@ -1121,9 +1121,8 @@ app.get('/a/:id.:ext', async (req, res) => {
     /* Fonts load with CORS from sandboxed frames with opaque origins.
        Assets are public by unguessable id. */
     res.set('Access-Control-Allow-Origin', '*')
-    /* svg can script when opened as a document — neuter it; <img> embeds
-       are unaffected */
-    if (found.meta.mime === 'image/svg+xml')
+    /* Limit what user-supplied SVG and CSS assets can load when opened directly. */
+    if (found.meta.mime === 'image/svg+xml' || found.meta.mime === 'text/css')
       res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'")
     if (req.query.download !== undefined) res.set('Content-Disposition', `attachment; filename="${id}.${ext}"`)
     res.send(found.buf)
@@ -2840,12 +2839,8 @@ app.post('/api/canvases/:id/proposals/:pid', async (req, res) => {
   res.json(proposal)
 })
 
-/* Browser asset uploads (paste / drop): raw image bytes in, permanent /a/
-   URL out. Same createAsset pipeline as the MCP ticket flow — the bytes are
-   sniffed for the real type and capped by the plan (5 MB on Free, 100 MB on
-   Pro). express.json ignores the image content-type, so express.raw here
-   sees the untouched stream; it reads up to the Pro cap and the plan's cap
-   is checked after, so a Free upload past 5 MB gets the reason, not a 413. */
+/* Pasted images use the same type detection and plan limits as MCP uploads.
+   A capture stylesheet is stored with a fixed CSS media type and a 5 MB cap. */
 app.post(
   '/api/canvases/:id/assets',
   express.raw({ type: () => true, limit: PRO_UPLOAD_BYTES + 1024 }),
@@ -2853,11 +2848,15 @@ app.post(
     const c = await requireCanvas(req, res, req.params.id, 'edit')
     if (!c) return
     try {
-      const asset = await createAsset(
-        Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0),
-        { canvasId: c.id, ownerId: req.user!.id, uploadedBy: req.user!.name },
-        uploadCap({ canvasId: c.id, userId: req.user!.id }),
-      )
+      const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)
+      const meta = { canvasId: c.id, ownerId: req.user!.id, uploadedBy: req.user!.name }
+      const limit = uploadCap({ canvasId: c.id, userId: req.user!.id })
+      const stylesheet = req.is('text/css')
+      if (stylesheet && (!bytes.length || bytes.length > Math.min(5_000_000, limit.bytes)))
+        return res.status(400).json({ error: 'Capture stylesheet must be between 1 byte and 5 MB' })
+      const asset = stylesheet
+        ? await storeAsset(bytes, { mime: 'text/css', ext: 'css' }, meta)
+        : await createAsset(bytes, meta, limit)
       /* absolute like the MCP flow: frame HTML renders inside sandboxed
          srcdoc iframes where root-relative URLs don't resolve */
       res.json({ url: `${env.BETTER_AUTH_URL}/a/${asset.id}.${asset.ext}`, mime: asset.mime, size: asset.size })

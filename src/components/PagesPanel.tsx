@@ -4,6 +4,7 @@ import { canvasPages } from '../../shared/pages'
 import type { CanvasPageInfo } from '../../shared/types'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { savePages, duplicatePage, moveFramesToPage } from '../lib/pageEdits'
+import { beginMutation } from '../lib/editorMutation'
 import { copyPageLink } from '../lib/pageUrl'
 import { ApiError } from '../lib/api'
 import { Button } from './ui/button'
@@ -59,12 +60,16 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
   const minPx = pagesMinPx(showMovePicker)
 
   async function moveSelection(pageId: string) {
-    if (!canvas || busy || !movableIds.length) return
+    const { canvas } = useStore.getState()
+    if (canvas?.id !== canvasId || busy) return
+    const movableIds = canvas.frames.filter((f) => selectedIds.includes(f.id) && !f.locked).map((f) => f.id)
+    if (!movableIds.length) return
+    const { current: isCurrent } = beginMutation(canvasId)
     setBusy(true)
     try {
       await moveFramesToPage(canvas, movableIds, pageId)
     } catch {
-      if (useStore.getState().canvas?.id === canvas.id) useStore.getState().pushNotice(t('panels.pagesMoveFailed'))
+      if (isCurrent()) useStore.getState().pushNotice(t('panels.pagesMoveFailed'))
     } finally {
       setBusy(false)
     }
@@ -75,18 +80,18 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
    *  drag must not race the reorder that drag drops. Resolves to whether the
    *  edit saved. */
   function save(edit: (pages: CanvasPageInfo[]) => CanvasPageInfo[] | null, selectId?: string) {
-    const canvasId = canvas?.id
+    const { current: isCurrent } = beginMutation(canvasId)
     const task = saveQueue.current.then(async () => {
       const current = useStore.getState().canvas
-      if (!current || current.id !== canvasId) return false
+      if (!current || !isCurrent()) return false
       const next = edit(canvasPages(current))
       if (!next) return false
       setBusy(true)
       try {
         await savePages(current, next, selectId)
-        return true
+        return isCurrent()
       } catch (error) {
-        if (useStore.getState().canvas?.id === canvasId) {
+        if (isCurrent()) {
           useStore
             .getState()
             .pushNotice(
@@ -174,15 +179,15 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
   }
 
   function duplicate(pageId: string) {
-    const canvasId = canvas?.id
+    const { current: isCurrent } = beginMutation(canvasId)
     const task = saveQueue.current.then(async () => {
       const current = useStore.getState().canvas
-      if (!current || current.id !== canvasId) return
+      if (!current || !isCurrent()) return
       setBusy(true)
       try {
         await duplicatePage(current, pageId)
       } catch (error) {
-        if (useStore.getState().canvas?.id !== canvasId) return
+        if (!isCurrent()) return
         useStore
           .getState()
           .pushNotice(
