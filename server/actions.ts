@@ -177,3 +177,14 @@ export {
   addProposal,
   resolveProposal,
 } from './actions/memory.ts'
+
+/** @public */
+export type { NextWork } from './actions/work.ts'
+/** @public */
+export type { CanvasAgent } from './actions/taskLog.ts'
+/** @public */
+export type { FrameAnchorInput } from './actions/annotations.ts'
+/** @public */
+export type { RepoImportInput } from './actions/cards.ts'
+/** @public */
+export type { RestoredFrame } from './actions/restore.ts'

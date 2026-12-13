@@ -23,6 +23,8 @@ export function mountStaticRoutes(app: express.Express) {
   /* production: serve the built client */
   if (env.isProduction) {
     const dist = path.join(process.cwd(), 'dist')
+    /* Vite gives every asset a content hash. Keep the rest of dist revalidated. */
+    app.use('/assets', express.static(path.join(dist, 'assets'), { immutable: true, maxAge: '1y' }))
     app.use(express.static(dist))
     /* a missing bundle or source map is a 404, not the app shell: HTML served
      as a .js or .map breaks module loads and source map resolution */
