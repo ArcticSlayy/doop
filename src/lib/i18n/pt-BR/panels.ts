@@ -38,6 +38,9 @@ export const panels: Catalog['panels'] = {
   pagesSaveFailed: 'Não foi possível salvar as páginas',
   pagesDuplicateFailed: 'Não foi possível duplicar a página',
   pagesResize: 'Redimensionar páginas',
+  pagesFind: 'Buscar nas páginas',
+  pagesFindPlaceholder: 'Buscar…',
+  pagesFindClose: 'Fechar busca',
 
   memoryIntro: 'A Memória é como este canvas lembra do seu gosto — e como cada agente cria designs com ele.',
   memoryReferences: 'Referências',

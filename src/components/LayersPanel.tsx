@@ -16,6 +16,7 @@ import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
 import { layerPlacement } from '../lib/frameBridge'
 import { currentPageCanvas, usePageFramesIgnoringBoxes } from '../lib/pages'
 import { PagesPanel, sectionHeading } from './PagesPanel'
+import { PageFind } from './PageFind'
 import { getIdentity } from '../lib/identity'
 import { renameComponent, rootPartKey } from '../lib/components'
 import {
@@ -272,6 +273,8 @@ export function LayersPanel({
   const setLayersOpen = useStore((s) => s.setLayersOpen)
   const t = useT()
   const [query, setQuery] = useState('')
+  /* Find across every page, from the Pages heading's magnifier, in place of the two lists */
+  const [finding, setFinding] = useState(false)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   /* the row being dragged and where it would land; the pointer handlers are
      bound to the window for the length of the press, so they read the rows
@@ -813,11 +816,14 @@ export function LayersPanel({
           <TokensSection />
         </PanelBody>
       )}
-      {tab === 'layers' && (
+      {tab === 'layers' && finding && canvasId && (
+        <PageFind key={canvasId} canvasId={canvasId} onClose={() => setFinding(false)} />
+      )}
+      {tab === 'layers' && !(finding && canvasId) && (
         <>
           {/* Figma's order: the pages at the top, the frames of the active page
           under them, the search at the bottom within thumb's reach */}
-          {canvasId && <PagesPanel key={canvasId} canvasId={canvasId} />}
+          {canvasId && <PagesPanel key={canvasId} canvasId={canvasId} onFind={() => setFinding(true)} />}
           <div className={cn('mt-1.5 flex h-6 flex-none items-center justify-between pr-2.5 pl-3.5', sectionHeading)}>
             <span data-slot="frame-section-heading" className={sectionHeading}>
               {t('panels.layersTitle')}

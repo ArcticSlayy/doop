@@ -38,6 +38,9 @@ export const panels = {
   pagesSaveFailed: 'Could not save pages',
   pagesDuplicateFailed: 'Could not duplicate the page',
   pagesResize: 'Resize pages',
+  pagesFind: 'Find in pages',
+  pagesFindPlaceholder: 'Find…',
+  pagesFindClose: 'Close find',
 
   memoryIntro: 'Memory is how this canvas remembers your taste — and how every agent designs with it.',
   memoryReferences: 'References',
