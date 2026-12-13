@@ -8,7 +8,7 @@
 - Node.js 26 LTS - runtime, pinned in `.node-version` (and `engines`, the Dockerfiles, CI and the
   self-hosted runner image). Node runs the server's TypeScript itself by stripping types, with no
   build step or loader: `node --watch server/index.ts` in dev, `NODE_ENV=production node
-server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsconfig keep the
+  server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsconfig keep the
   source strippable (no parameter properties or enums; `import type` for types).
 - Bun 1.4.5 - pinned via `packageManager` in `package.json`; used as the package manager and
   script runner, not as the server runtime.
@@ -163,7 +163,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   table, every header spelling found, `vscode-extension/src/toml.ts`), Cursor, Gemini CLI and Windsurf configs.
   Sign-in: `/editor/connect` (signed in, confirm) answers a two-minute code over the editor's deep link
   (`<scheme>://doop.doop/auth`, only known editor schemes and this extension's authority), and `POST
-/editor/exchange` trades it once for an agent key named after the editor, minted then, so an unfinished sign-in
+  /editor/exchange` trades it once for an agent key named after the editor, minted then, so an unfinished sign-in
   leaves no key. `/editor/whoami` checks a pasted key; `/editor/sign-out` deletes the key. The canvas view signs in
   with `POST /editor/embed-ticket` (Bearer key, one minute, single use) and `GET /editor/embed`, which only for an
   iframe (`Sec-Fetch-Dest`) sets the session cookie as `SameSite=None; Secure; Partitioned`, since a webview's iframe
@@ -198,7 +198,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
     the person to confirm; `POST /api/cli/connect` answers a two-minute, single-use code as the loopback
     address to go to (`http://127.0.0.1:<port>/callback`, nothing else) or, with `--no-browser`, as the code
     itself to paste. `POST /cli/exchange` trades the code and the verifier for an agent key named `doop CLI on
-<machine>`, minted then (`answerWithKey` in `server/editorConnect.ts`, shared with the editor flow); a wrong
+    <machine>`, minted then (`answerWithKey` in `server/editorConnect.ts`, shared with the editor flow); a wrong
     verifier spends the code. The flow is the editor extension's with a
     verifier in place of a deep-link allow-list. The CLI trades the code before it
     answers the browser, so the tab says it worked only when it did. With `CI` set it refuses at once, and where
@@ -508,7 +508,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   minted by the server, at most 10 per person) with its description in `custom` (jsonb) and extra
   headers in `custom_headers` (sealed; migration 0051), so on/off, the default, the composer pick and
   disconnect are the ordinary account routes. `POST /api/custom-providers` adds, `PUT
-/api/custom-providers/:kind` edits (a key or headers left out are kept, empty clears them);
+  /api/custom-providers/:kind` edits (a key or headers left out are kept, empty clears them);
   `/models` lists the endpoint's ids and `/test` runs one turn that must call a tool, both rationed per
   person and able to use an edited provider's stored secrets. Every request goes through
   `customProviderFetch`: https to public addresses only, DNS pinned per request, no redirects, 32 MB
@@ -822,7 +822,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   frame's stored HTML is its source. What the canvas supplies to every frame is not in it: the
   stylesheet of each component it uses (`<style data-doop-component-css>`), the head tags those
   brought (`data-doop-component-head`) and the token block. `composeFrameHtml(source, { tokens,
-themes, components })` puts them in (component blocks at the end of the head, token block first,
+  themes, components })` puts them in (component blocks at the end of the head, token block first,
   as writes always placed them) and `stripSharedBlocks` / `sourceOf` take them out, both string
   level, idempotent, and the same for a frame stored before this with stale blocks in it, so
   nothing is backfilled: such a frame goes lean on its own next write. Font faces, the hosted-font
@@ -871,7 +871,7 @@ themes, components })` puts them in (component blocks at the end of the head, to
   (Georgia, Verdana, Trebuchet, Helvetica, Arial, Times, Courier) were dropped from the menu since
   the server's renderer has none of them and exports disagreed with the editor. Naming a roster
   family in CSS is all it takes: `withWebFontLinks` adds one `<link rel="stylesheet"
-data-doop-webfonts>` for the roster families the frame names and does not load itself (a
+  data-doop-webfonts>` for the roster families the frame names and does not load itself (a
   library family of the same name wins, and leaves the link when uploaded later), run wherever
   `withFontFaces` runs (`actions` on every write, `FrameView`'s save path). The screenshot and
   PDF renderers already admit the two Google Fonts origins. Agents get the roster as `webFonts`
@@ -2078,7 +2078,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   (`link_sharing_off`).
 
 - Bun 1.4.5 - package manager; lockfile at `bun.lock`, installed with `bun install
---frozen-lockfile` in CI.
+  --frozen-lockfile` in CI.
 - Vite 8 (Rolldown-based) - frontend build tool (`vite build`), with `@vitejs/plugin-react` 6.
 
 ## 7. Testing Stack
