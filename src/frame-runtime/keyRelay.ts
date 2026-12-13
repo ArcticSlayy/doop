@@ -15,7 +15,8 @@ import {
   sendToEditor,
   type KeyField,
 } from './channel'
-import { dropPendingTextSave, editing, editTimer, endEditFromFrame } from './edit'
+import { editing } from './textSelection'
+import { dropPendingTextSave, editTimer, endEditFromFrame } from './edit'
 import { protoOn } from './proto'
 import { setTimeout } from './timers'
 import { serialize } from './serialize'

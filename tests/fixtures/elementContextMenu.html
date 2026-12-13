@@ -19,6 +19,7 @@
         ContextMenuItem,
       } from '/src/components/ui/context-menu.tsx'
       import { useStore } from '/src/lib/store.ts'
+      import { useCamera } from '/src/lib/camera.ts'
       import { clearHistory, undo, redo } from '/src/lib/history.ts'
       import { setActionHost } from '/src/lib/actions/registry.ts'
       import '/src/styles.css'
@@ -57,7 +58,7 @@
 
       function Fixture() {
         const frames = useStore((s) => s.canvas?.frames) ?? []
-        const zoom = useStore((s) => s.viewport.zoom)
+        const zoom = useCamera((s) => s.viewport.zoom)
         /* frame names render into a screen-space layer, as the Stage provides */
         const [labelLayer, setLabelLayer] = React.useState(null)
         return React.createElement(

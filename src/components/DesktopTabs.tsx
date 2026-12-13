@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
-import { navigate } from '../App'
+import { navigate } from '../lib/navigate'
 import { Logo } from './Logo'
 import { XIcon } from './ui/icons'
 import { Pressable } from './ui/pressable'

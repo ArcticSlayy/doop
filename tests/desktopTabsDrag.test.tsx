@@ -3,13 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
-vi.mock('../src/App', () => ({ navigate: vi.fn() }))
+vi.mock('../src/lib/navigate', () => ({ navigate: vi.fn() }))
 vi.mock('../src/lib/auth', () => ({ authClient: {} }))
 vi.mock('../src/lib/shell', async (load) => ({ ...(await load<object>()), isDesktopShell: () => true }))
 vi.mock('../src/lib/api', () => ({ api: { createCanvas: () => new Promise(() => {}) } }))
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 
-const { navigate } = await import('../src/App')
+const { navigate } = await import('../src/lib/navigate')
 const { DesktopTabs } = await import('../src/components/DesktopTabs')
 const { useTabs } = await import('../src/lib/desktop')
 
