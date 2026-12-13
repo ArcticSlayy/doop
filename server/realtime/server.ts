@@ -18,7 +18,7 @@ import type { Canvas, ClientMessage, ElementComment, Presence } from '../../shar
 import { forgetTokens, rememberTokens, type SentFrames } from '../legacyFrames.ts'
 import { joinPage, canvasForInit, sendPage, shownPages } from './pages.ts'
 import { joinMark, held, heldChars } from './access.ts'
-import { conns, room, guestPresence, joining, connRole } from './rooms.ts'
+import { connectionFor, joinConnection, leaveConnection, room, guestPresence, joining, connRole } from './rooms.ts'
 import { send, broadcast } from './delivery.ts'
 import { agentPresences } from './presence.ts'
 import { BUILD_ID } from '../buildId.ts'
@@ -82,7 +82,7 @@ export function attachRealtime(wss: WebSocketServer) {
     const sent: SentFrames = new Map()
     if (!composes) rememberTokens(canvas)
     const opened = canvasForInit(canvas, onDemand ? pageId : 'all', { composes, sent, canvasId: canvas.id })
-    conns.set(ws, {
+    joinConnection({
       ws,
       canvasId,
       role,
@@ -114,9 +114,7 @@ export function attachRealtime(wss: WebSocketServer) {
       },
       loadedPageIds: opened.loadedPageIds,
       presences: [
-        ...room(canvasId)
-          .filter((c) => c.ws !== ws && !c.silent)
-          .map((c) => guestPresence(c.presence)),
+        ...[...room(canvasId)].filter((c) => c.ws !== ws && !c.silent).map((c) => guestPresence(c.presence)),
         ...[...(agentPresences.get(canvasId)?.values() ?? [])].map(guestPresence),
       ],
       activity: [],
@@ -184,12 +182,12 @@ export function attachRealtime(wss: WebSocketServer) {
     })
 
     const onRoomMessage = async (msg: ClientMessage) => {
-      const conn = conns.get(ws)
+      const conn = connectionFor(ws)
 
       if (msg.type === 'join') {
         /* one join per socket (the browser opens a new socket for another canvas): a second one
          would carry what the first room held into the next */
-        if (conns.has(ws) || joining.has(ws)) {
+        if (connectionFor(ws) || joining.has(ws)) {
           ws.close(1008, 'one join per connection')
           return
         }
@@ -270,7 +268,7 @@ export function attachRealtime(wss: WebSocketServer) {
           const sent: SentFrames = new Map()
           if (!composes) rememberTokens(canvas)
           const opened = canvasForInit(canvas, onDemand ? pageId : 'all', { composes, sent, canvasId: canvas.id })
-          conns.set(ws, {
+          joinConnection({
             ws,
             canvasId: msg.canvasId,
             userId: session.user.id,
@@ -285,9 +283,7 @@ export function attachRealtime(wss: WebSocketServer) {
             composes,
             sent,
           })
-          const others = room(msg.canvasId)
-            .filter((c) => c.ws !== ws && !c.silent)
-            .map((c) => c.presence)
+          const others = [...room(msg.canvasId)].filter((c) => c.ws !== ws && !c.silent).map((c) => c.presence)
           const agents = [...(agentPresences.get(msg.canvasId)?.values() ?? [])]
           send(ws, {
             type: 'init',
@@ -403,10 +399,10 @@ export function attachRealtime(wss: WebSocketServer) {
     ws.on('close', () => {
       held.delete(ws)
       heldChars.delete(ws)
-      const conn = conns.get(ws)
+      const conn = connectionFor(ws)
       if (!conn) return
-      conns.delete(ws)
-      if (!conn.composes && !room(conn.canvasId).some((c) => !c.composes)) forgetTokens(conn.canvasId)
+      leaveConnection(ws)
+      if (!conn.composes && ![...room(conn.canvasId)].some((c) => !c.composes)) forgetTokens(conn.canvasId)
       if (conn.silent) return // never announced a join, so nothing to leave
       broadcast(conn.canvasId, { type: 'presence:leave', clientId: conn.presence.clientId })
     })

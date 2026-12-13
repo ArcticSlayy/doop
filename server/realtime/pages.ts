@@ -7,7 +7,7 @@ import { beginOperation, endOperation } from '../workBudget.ts'
 import type { Actor, Canvas, Frame, Presence, ServerMessage, WireCanvas, WireFrame } from '../../shared/types.ts'
 import { carriesHtml, frameMeta, htmlLoaded } from '../frameHtml.ts'
 import { legacyFrame, restyledFrames, type LegacyFrame, type SharedChange } from '../legacyFrames.ts'
-import { type Conn, room, conns, connRole } from './rooms.ts'
+import { type Conn, room, connectionFor, connRole } from './rooms.ts'
 import { send } from './delivery.ts'
 
 /** A frame's composed document for connections that cannot compose. Mid-stream or
@@ -34,7 +34,7 @@ function frameFor<F extends WireFrame>(
  *  `frame:updated`. Only frames the change can reach are composed, once each
  *  (server/legacyFrames.ts); one the change also rewrote has gone out already. */
 export function restyleForLegacy(canvasId: string, change: SharedChange, actor: Actor) {
-  const legacy = room(canvasId).filter((c) => !c.composes)
+  const legacy = [...room(canvasId)].filter((c) => !c.composes)
   const canvas = legacy.length ? store.getCanvas(canvasId) : undefined
   if (!canvas) return
   const streaming = (frame: Frame) => actions.isFrameStreaming(frame.id)
@@ -119,7 +119,7 @@ async function readAndSendPage(conn: Conn, pageId: string, attempt = 0): Promise
     return
   }
   /* closed, or no longer allowed in, while the page was read */
-  if (conns.get(conn.ws) !== conn || !connRole(conn)) return
+  if (connectionFor(conn.ws) !== conn || !connRole(conn)) return
   const current = store.getCanvas(conn.canvasId)
   if (!current) return
   const frames = pageFrames(current, pageId)

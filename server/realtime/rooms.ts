@@ -78,18 +78,53 @@ export function forGuest(msg: ServerMessage): ServerMessage | null {
   return msg.type === 'presence:join' ? { ...msg, presence: guestPresence(msg.presence) } : msg
 }
 
-export const conns = new Map<WebSocket, Conn>()
-
-/** sockets whose join is still on its way */
 export const joining = new WeakSet<WebSocket>()
+const conns = new Map<WebSocket, Conn>()
 
-export function room(canvasId: string): Conn[] {
-  return [...conns.values()].filter((c) => c.canvasId === canvasId)
+/* Cursor and frame broadcasts visit only this canvas's connections. Both indexes change
+   together in joinConnection and leaveConnection. */
+const byCanvas = new Map<string, Set<Conn>>()
+const emptyRoom: ReadonlySet<Conn> = new Set()
+
+export function room(canvasId: string): ReadonlySet<Conn> {
+  return byCanvas.get(canvasId) ?? emptyRoom
 }
 
 /** The canvases with a room open: what a notice for many canvases goes to. */
 export function openRooms(): Set<string> {
-  return new Set([...conns.values()].map((conn) => conn.canvasId))
+  return new Set(byCanvas.keys())
+}
+
+/** The role one room connection holds (null once its canvas is gone): decided when it joined,
+ *  and again whenever its access changes (`refreshRoomRoles`), never per message. */
+export function connRole(conn: Conn): CanvasRole | null {
+  return store.getCanvas(conn.canvasId) ? conn.role : null
+}
+
+export function connectionFor(ws: WebSocket): Conn | undefined {
+  return conns.get(ws)
+}
+
+export function connections(): IterableIterator<Conn> {
+  return conns.values()
+}
+
+export function joinConnection(conn: Conn): void {
+  if (conns.has(conn.ws)) throw new Error('socket already joined')
+  conns.set(conn.ws, conn)
+  let members = byCanvas.get(conn.canvasId)
+  if (!members) byCanvas.set(conn.canvasId, (members = new Set()))
+  members.add(conn)
+}
+
+export function leaveConnection(ws: WebSocket): Conn | undefined {
+  const conn = conns.get(ws)
+  if (!conn) return
+  conns.delete(ws)
+  const members = byCanvas.get(conn.canvasId)!
+  members.delete(conn)
+  if (!members.size) byCanvas.delete(conn.canvasId)
+  return conn
 }
 
 /** A changed profile photo reaches every room the person is in: their
@@ -101,10 +136,4 @@ export function refreshPresenceImage(userId: string, image: string | undefined):
     conn.presence = { ...conn.presence, image }
     broadcast(conn.canvasId, { type: 'presence:join', presence: conn.presence }, conn.presence.clientId)
   }
-}
-
-/** The role one room connection holds (null once its canvas is gone): decided when it joined,
- *  and again whenever its access changes (`refreshRoomRoles`), never per message. */
-export function connRole(conn: Conn): CanvasRole | null {
-  return store.getCanvas(conn.canvasId) ? conn.role : null
 }
