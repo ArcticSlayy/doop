@@ -1,3 +1,4 @@
+import { agentPresences } from '../realtime/presence.ts'
 import { loadCanvas, loadCanvasContent } from '../middleware/canvasLoading.ts'
 import { landingPageOf } from '../componentLibrary.ts'
 import { withWireComponents } from '../../shared/components.ts'
@@ -10,6 +11,7 @@ import {
   canManageCanvas,
   canvasAccessFor,
   canvasesFor,
+  canvasesAllowing,
   listedCanvasesFor,
   hasDurableCanvasAccess,
   mayFileIn,
@@ -32,6 +34,18 @@ import { ROLE_DENIED, requireCanvas, userActor } from '../middleware/canvasAcces
 import { sharingClosed } from '../realtime/access.ts'
 
 export function mountCanvasesRoutes(app: express.Express) {
+  /* Background desktop tabs need only the same working signal as the
+     presence pill. Never load canvas content or return agents' statuses. */
+  app.post('/api/desktop/working-canvases', async (req, res) => {
+    const ids: unknown = req.body?.canvasIds
+    if (!Array.isArray(ids) || ids.length > 100 || !ids.every((id) => typeof id === 'string')) {
+      res.status(400).json({ error: 'Expected up to 100 canvas IDs' })
+      return
+    }
+    const visible = await canvasesAllowing(req.user!.id, ids)
+    res.json([...visible].filter((id) => [...(agentPresences.get(id)?.values() ?? [])].some((agent) => agent.status)))
+  })
+
   app.get('/api/canvases', async (req, res) => {
     const list = await listedCanvasesFor(req.user!.id)
     /* the people on each canvas (owner first, then invited members) resolve
