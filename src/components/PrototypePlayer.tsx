@@ -85,13 +85,15 @@ interface OverlayAnchor {
    visit — going back mounts a fresh document, as a reload of that page would.
    The depth is the screen's position in the flow (0 for the start), which the
    browser history entries carry too, so a popstate knows where it landed even
-   when a screen repeats. */
+   when a screen repeats. The scroll is where its stage scroller stood when
+   the flow moved on from it, so Back lands there again. */
 interface Entry {
   key: number
   frameId: string
   transition: ProtoTransition
   duration: number
   depth: number
+  scroll?: { left: number; top: number }
   /** an overlay: where it opens and how it closes */
   overlay?: OverlaySettings
   anchor?: OverlayAnchor
@@ -198,10 +200,14 @@ export function PrototypePlayer({
      guess (the layout effect measures before the first paint) */
   const stageRef = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState<{ w: number; h: number } | null>(null)
+  /* what a vertical scrollbar takes from a scrolling screen's width (0 where
+     scrollbars overlay the content) */
+  const [scrollbar, setScrollbar] = useState(0)
   useLayoutEffect(() => {
     const stage = stageRef.current
     if (!stage) return
     const measure = () => setViewport({ w: stage.clientWidth, h: stage.clientHeight })
+    setScrollbar(scrollbarWidth(stage))
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(stage)
@@ -259,10 +265,10 @@ export function PrototypePlayer({
     if (!frameById(frameId)) return flash(translate('panels.protoScreenGone'))
     settle()
     const current = stackRef.current
-    const from = current.at(-1)!
+    const from = withScroll(current.at(-1)!)
     const to = entryFor(frameId, nextKey(), transition, duration, from.depth + 1)
     setOverlays([])
-    setStack([...current, to].slice(-MAX_HISTORY))
+    setStack([...current.slice(0, -1), from, to].slice(-MAX_HISTORY))
     setMove({ from, to, transition, duration, back: false, ready: false })
     if (syncUrl) history.pushState(protoHistoryState(frameId, to.depth), '', prototypeUrl(frameId))
   }
@@ -275,6 +281,12 @@ export function PrototypePlayer({
     const kept = stackRef.current.filter((e) => e.depth < depth)
     setOverlays([])
     setStack([...kept, entryFor(frameId, nextKey(), 'instant', 0, depth)].slice(-MAX_HISTORY))
+  }
+
+  /* the entry as its screen was left: same key, so its screen stays mounted */
+  function withScroll(entry: Entry): Entry {
+    const scroller = wrappers.current.get(entry.key)
+    return scroller ? { ...entry, scroll: { left: scroller.scrollLeft, top: scroller.scrollTop } } : entry
   }
 
   function prototypeUrl(frameId: string) {
@@ -344,10 +356,10 @@ export function PrototypePlayer({
   function baseGeometry(): { box: StageBox; scale: number } | null {
     const frame = frameById(stackRef.current.at(-1)!.frameId)
     if (!frame || !viewport) return null
-    const layout = screenLayout(frame, viewport, scaling)
+    const layout = screenLayout(frame, viewport, scaling, scrollbar)
     const width = Math.round(layout.width * layout.scale)
     const height = Math.round(layout.height * layout.scale)
-    const centred = scaling === 'fill' || scaling === 'fit'
+    const centred = !layout.scrolls
     const left = centred ? (viewport.w - width) / 2 : Math.max(0, (viewport.w - width) / 2)
     const top = centred ? (viewport.h - height) / 2 : Math.max(0, (viewport.h - height) / 2)
     return { box: { left, top, width, height }, scale: layout.scale }
@@ -627,7 +639,15 @@ export function PrototypePlayer({
   const shownFrame = frameById((move?.to ?? current).frameId)
   const baseFrame = frameById(current.frameId)
   const stage = viewport ?? { w: 0, h: 0 }
-  const baseScale = baseFrame ? screenLayout(baseFrame, stage, scaling).scale : 1
+  const layoutOf = (frame: Frame) => screenLayout(frame, stage, scaling, scrollbar)
+  const baseScale = baseFrame ? layoutOf(baseFrame).scale : 1
+
+  /* a screen arriving by Back opens where it was left; any other starts at its top */
+  const arriving = move?.back ? move.to : null
+  useLayoutEffect(() => {
+    const at = arriving?.scroll
+    if (at) wrappers.current.get(arriving.key)?.scrollTo(at.left, at.top)
+  }, [arriving])
   // oxlint-disable-next-line react/refs -- baseGeometry reads stackRef, which setStack writes together with the state
   const baseBox = baseGeometry()?.box ?? { left: 0, top: 0, width: stage.w, height: stage.h }
   /* an overlay against an edge sits on the part of the screen in view */
@@ -637,14 +657,6 @@ export function PrototypePlayer({
     width: Math.min(stage.w, baseBox.left + baseBox.width) - Math.max(0, baseBox.left),
     height: Math.min(stage.h, baseBox.top + baseBox.height) - Math.max(0, baseBox.top),
   }
-  /* a screen larger than the player scrolls from its top-left corner, except
-     under Fill, which crops it around its centre (clipped, so nothing
-     can scroll it, not even focus) */
-  const screenPlacement =
-    scaling === 'fill' || scaling === 'fit'
-      ? 'place-content-center overflow-clip'
-      : 'place-items-center-safe overflow-auto'
-
   const screenProps = (entry: Entry) => ({
     entry,
     frame: frameById(entry.frameId),
@@ -796,6 +808,7 @@ export function PrototypePlayer({
         >
           {(viewport ? base : []).map(({ entry, role }) => {
             const frame = frameById(entry.frameId)
+            const layout = frame ? layoutOf(frame) : undefined
             return (
               <div
                 key={entry.key}
@@ -803,7 +816,19 @@ export function PrototypePlayer({
                   if (el) wrappers.current.set(entry.key, el)
                   else wrappers.current.delete(entry.key)
                 }}
-                className={`absolute inset-0 grid ${screenPlacement}`}
+                className={cn(
+                  'absolute inset-0 grid',
+                  /* a screen larger than the player scrolls from its top-left
+                     corner (a long page under Auto only downwards: it is fitted
+                     to the width, so a rounding pixel must not add a sideways
+                     scrollbar); Fill's crop and Fit's letterbox are clipped,
+                     so nothing can scroll them, not even focus */
+                  layout?.scrolls === false
+                    ? 'place-content-center overflow-clip'
+                    : scaling === 'auto'
+                      ? 'place-items-center-safe overflow-x-clip overflow-y-auto'
+                      : 'place-items-center-safe overflow-auto',
+                )}
                 data-proto-screen={entry.frameId}
                 data-proto-role={role}
                 onScroll={placeAnchoredOverlays}
@@ -815,7 +840,7 @@ export function PrototypePlayer({
               >
                 <ProtoScreen
                   {...screenProps(entry)}
-                  layout={frame ? screenLayout(frame, stage, scaling) : undefined}
+                  layout={layout}
                   interactive={role !== 'from' && !overlays.length}
                   commenting={commentsOn && role === 'still' && !overlays.length}
                   onReady={onScreenReady}
@@ -1072,6 +1097,9 @@ function ScalingMenu({ scaling, onChange }: { scaling: ProtoScaling; onChange: (
           <DropdownMenuCaption>{t('panels.protoScalingRecommended')}</DropdownMenuCaption>
           <DropdownMenuRadioItem value="actual">{t('panels.protoScaleActual')}</DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="responsive">{t('panels.protoScaleResponsive')}</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="auto" description={t('panels.protoScaleAutoHint')}>
+            {t('panels.protoScaleAuto')}
+          </DropdownMenuRadioItem>
           <DropdownMenuSeparator />
           <DropdownMenuCaption>{t('panels.protoScalingOther')}</DropdownMenuCaption>
           <DropdownMenuRadioItem value="fit-width">{t('panels.protoScaleFitWidth')}</DropdownMenuRadioItem>
@@ -1097,6 +1125,16 @@ function interactiveScreen(): HTMLIFrameElement | null {
       '[data-prototype-player] [data-proto-screen]:not([data-proto-role="from"]) iframe',
     )
   )
+}
+
+/** The width a vertical scrollbar takes inside `host`: 0 where scrollbars overlay the content. */
+function scrollbarWidth(host: HTMLElement): number {
+  const probe = document.createElement('div')
+  probe.style.cssText = 'position:absolute;visibility:hidden;overflow:scroll;width:100px;height:100px'
+  host.append(probe)
+  const width = probe.offsetWidth - probe.clientWidth
+  probe.remove()
+  return width
 }
 
 /** Whether one of the player's screens holds the keyboard focus. */

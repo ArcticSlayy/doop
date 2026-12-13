@@ -227,7 +227,7 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       expect(await page.$eval('[data-prototype-player]', (el) => el.getBoundingClientRect().top)).toBe(40)
       const width = () => page.$eval('[data-proto-screen="home"] > div', (el) => el.getBoundingClientRect().width)
       /* the screens get 1000 × 660 less the bar and the pager, room for the 400 × 300 frame
-         nearly twice over, and Fit (the default) draws it at its design size, not larger */
+         nearly twice over, and Auto (the default) draws it at its design size, not larger */
       expect(await width()).toBe(400)
       /* the bar sits above the screens and the pager below, never over them */
       const box = (selector: string) =>
@@ -386,6 +386,79 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     } finally {
       await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
     }
+  })
+
+  it('fits a long page to the width under Auto, scrolls it, and starts each screen at its top', async () => {
+    const page3000 = (id: string, x: number, body: string): Frame => ({
+      ...frame(id, body, x),
+      width: 800,
+      height: 3000,
+    })
+    const long: Canvas = {
+      ...CANVAS,
+      frames: [
+        page3000('long', 0, '<button>Top</button><div style="height:2900px"></div>'),
+        page3000('next', 1000, '<button>Top</button>'),
+      ],
+    }
+    await page.setViewport({ width: 1000, height: 600 + BAR + PAGER })
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), long)
+    await page.evaluate(() => (window as unknown as Fixture).play('long'))
+    await screen('long')
+    const scroller = (id: string) => `[data-proto-screen="${id}"]`
+    const read = (id: string) =>
+      page.$eval(scroller(id), (el) => {
+        const box = el.firstElementChild!.getBoundingClientRect()
+        return { width: box.width, height: box.height, top: el.scrollTop, room: el.scrollHeight - el.clientHeight }
+      })
+    /* 800 × 3000 in 1000 × 600: whole it would draw at a fifth; at its design
+       width (never enlarged) it scrolls 2400px */
+    const at = await read('long')
+    expect(at).toMatchObject({ width: 800, height: 3000, top: 0 })
+    expect(at.room).toBeGreaterThanOrEqual(2400)
+
+    /* the wheel over the screen's document scrolls the page */
+    const iframe = (await page.$('iframe[data-doop-proto-frame="long"]'))!
+    const box = (await iframe.boundingBox())!
+    await page.mouse.move(box.x + 400, BAR + 300)
+    await page.mouse.wheel({ deltaY: 500 })
+    await page.waitForFunction((sel) => document.querySelector(sel)!.scrollTop > 0, {}, scroller('long'))
+
+    await page.$eval(scroller('long'), (el) => el.scrollTo(0, 1200))
+    await page.click('[aria-label="Next frame"]')
+    await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'NEXT')
+    await screen('next')
+    expect((await read('next')).top).toBe(0)
+
+    /* Back lands where the page was left */
+    await page.click('[aria-label="Back"]')
+    await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'LONG')
+    await screen('long')
+    expect((await read('long')).top).toBe(1200)
+  })
+
+  it('anchors a menu to its trigger after scrolling a scaled long page in Auto', async () => {
+    const trigger =
+      '<button id="trigger" style="margin-top:1200px" data-doop-on="click" data-doop-action="overlay:menu" data-doop-overlay-position="anchor" data-doop-overlay-offset="0,60">Menu</button>'
+    const canvas = {
+      ...CANVAS,
+      frames: [{ ...frame('long', trigger), width: 1250, height: 4000 }, frame('menu', '<button>Item</button>', 1500)],
+    }
+    await page.evaluate((canvas) => {
+      const fixture = window as unknown as Fixture
+      fixture.seed(canvas)
+      fixture.play('long')
+    }, canvas)
+    const long = await screen('long')
+    await page.$eval('[data-proto-screen="long"]', (el) => el.scrollTo(0, 850))
+    const base = (await (await page.$('iframe[data-doop-proto-frame="long"]'))!.boundingBox())!
+    const scale = base.width / 1250
+    expect(scale).toBeLessThan(1)
+    await clickUntil(long, '#trigger', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+    await screen('menu')
+    const menu = (await (await page.$('[data-proto-overlay="menu"]'))!.boundingBox())!
+    expect(menu.y).toBeCloseTo(base.y + 1260 * scale, 0)
+    expect(menu.width).toBeCloseTo(400 * scale, 0)
   })
 
   it('closes on Escape when presenting over the editor', async () => {

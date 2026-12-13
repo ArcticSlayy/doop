@@ -354,6 +354,8 @@ export const panels: Catalog['panels'] = {
   protoScaling: 'Escala',
   protoScalingRecommended: 'Recomendado',
   protoScalingOther: 'Outras opções de escala',
+  protoScaleAuto: 'Automático',
+  protoScaleAutoHint: 'Ajustar à tela e rolar páginas longas',
   protoScaleActual: 'Tamanho real (100%)',
   protoScaleResponsive: 'Responsivo',
   protoScaleFitWidth: 'Ajustar à largura',

@@ -350,6 +350,8 @@ export const panels = {
   protoScaling: 'Scaling',
   protoScalingRecommended: 'Recommended',
   protoScalingOther: 'Other scaling options',
+  protoScaleAuto: 'Auto',
+  protoScaleAutoHint: 'Fit the screen and scroll long pages',
   protoScaleActual: 'Actual size (100%)',
   protoScaleResponsive: 'Responsive',
   protoScaleFitWidth: 'Fit width',

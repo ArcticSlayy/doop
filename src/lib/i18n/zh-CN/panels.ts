@@ -368,4 +368,6 @@ export const panels: Catalog['panels'] = {
   pagesFind: '查找页面',
   pagesFindPlaceholder: '查找…',
   pagesFindClose: '关闭查找',
+  protoScaleAuto: '自动',
+  protoScaleAutoHint: '适应屏幕，长页面可滚动',
 }
