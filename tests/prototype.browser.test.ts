@@ -470,6 +470,86 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     await page.waitForFunction(() => (window as unknown as Fixture).playerClosed)
   })
 
+  it('goes full screen from its button and F, leaving it on Esc before the player', async () => {
+    await page.evaluate(() => document.documentElement.style.setProperty('--app-inset', '40px'))
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
+    await page.evaluate(() => (window as unknown as Fixture).play('home'))
+    await screen('home')
+    const fullScreen = () => page.evaluate(() => document.fullscreenElement === document.documentElement)
+    const label = () => page.$eval('[data-proto-full-screen]', (el) => el.getAttribute('aria-label'))
+    const top = () => page.$eval('[data-prototype-player]', (el) => el.getBoundingClientRect().top)
+    expect(await label()).toBe('Full screen')
+
+    await page.click('[data-proto-full-screen]')
+    await page.waitForFunction(() => document.fullscreenElement === document.documentElement)
+    await page.waitForFunction(
+      () => document.querySelector('[data-proto-full-screen]')?.getAttribute('aria-label') === 'Exit full screen',
+    )
+    /* over the shell's tab strip: the app inset no longer applies */
+    expect(await top()).toBe(0)
+
+    /* the first Esc leaves full screen, and only that */
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.fullscreenElement)
+    await page.waitForFunction(
+      () => document.querySelector('[data-proto-full-screen]')?.getAttribute('aria-label') === 'Full screen',
+    )
+    expect(await page.evaluate(() => (window as unknown as Fixture).playerClosed)).toBe(false)
+    expect(await top()).toBe(40)
+
+    /* F goes full screen once the screen has no key:f of its own; Esc twice
+       leaves full screen, then the player */
+    await page.keyboard.press('f')
+    await page.waitForFunction(() => document.fullscreenElement === document.documentElement)
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.fullscreenElement)
+    expect(await page.evaluate(() => (window as unknown as Fixture).playerClosed)).toBe(false)
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => (window as unknown as Fixture).playerClosed)
+    expect(await fullScreen()).toBe(false)
+  })
+
+  it('leaves full screen when the player closes', async () => {
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
+    await page.evaluate(() => (window as unknown as Fixture).play('home'))
+    await screen('home')
+    await page.click('[data-proto-full-screen]')
+    await page.waitForFunction(() => document.fullscreenElement === document.documentElement)
+    await page.click('[aria-label="Exit prototype"]')
+    await page.waitForFunction(() => (window as unknown as Fixture).playerClosed)
+    await page.waitForFunction(() => !document.fullscreenElement)
+  })
+
+  it('leaves F to a screen with a key:f interaction of its own', async () => {
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), {
+      ...CANVAS,
+      frames: CANVAS.frames.map((f) =>
+        f.id === 'home'
+          ? {
+              ...f,
+              html: doc(
+                `<button id="go">Open</button><div data-doop-on="key:f" data-doop-action="navigate:detail"></div>`,
+              ),
+            }
+          : f,
+      ),
+    })
+    await page.evaluate(() => (window as unknown as Fixture).play('home'))
+    await screen('home')
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    /* the runtime switches its triggers on a moment after the HTML lands */
+    await page.waitForFunction(() =>
+      (window as unknown as { messages: { type?: string; on?: boolean }[] }).messages.some(
+        (m) => m?.type === 'doop:proto-result' && m.on,
+      ),
+    )
+    await page.keyboard.press('f')
+    await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
+    await sleep(500)
+    expect(await page.evaluate(() => !!document.fullscreenElement)).toBe(false)
+  })
+
   it('draws connectors and the flow start in Prototype mode only', async () => {
     const pages = [{ id: 'p', name: 'Flow', startFrameId: 'home' }]
     await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), { ...CANVAS, pages })
@@ -1410,30 +1490,34 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     })
 
     /* only the top screen takes input: the screen an overlay covers stays put */
-    const COVERED: Canvas = {
-      ...CANVAS,
-      frames: [
-        frame(
-          'home',
-          `<button id="help" data-doop-on="click" data-doop-action="overlay:menu">Help</button>
-           <div data-doop-on="delay:800" data-doop-action="navigate:detail"></div>
+    /* Only the delay test needs automatic navigation. In the focus test an
+       800ms timer can detach the home iframe before the first interaction. */
+    function coveredCanvas(withDelay: boolean): Canvas {
+      return {
+        ...CANVAS,
+        frames: [
+          frame(
+            'home',
+            `<button id="help" data-doop-on="click" data-doop-action="overlay:menu">Help</button>
+           ${withDelay ? '<div data-doop-on="delay:800" data-doop-action="navigate:detail"></div>' : ''}
            <div data-doop-on="key:k" data-doop-action="navigate:detail"></div>`,
-        ),
-        frame('detail', `<button id="back" data-doop-on="click" data-doop-action="back">Back</button>`, 500),
-        frame(
-          'menu',
-          `<button id="close" data-doop-on="click" data-doop-action="close-overlay">Close</button>
+          ),
+          frame('detail', `<button id="back" data-doop-on="click" data-doop-action="back">Back</button>`, 500),
+          frame(
+            'menu',
+            `<button id="close" data-doop-on="click" data-doop-action="close-overlay">Close</button>
            <button id="more" data-doop-on="click" data-doop-action="overlay:sheet">More</button>
            <div data-doop-on="key:k" data-doop-action="close-overlay"></div>`,
-          1000,
-        ),
-        frame(
-          'sheet',
-          `<button id="done" data-doop-on="click" data-doop-action="close-overlay">Done</button>
+            1000,
+          ),
+          frame(
+            'sheet',
+            `<button id="done" data-doop-on="click" data-doop-action="close-overlay">Done</button>
            <div data-doop-on="key:k" data-doop-action="close-overlay"></div>`,
-          1500,
-        ),
-      ],
+            1500,
+          ),
+        ],
+      }
     }
     const focusedScreen = () =>
       page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.doopProtoFrame)
@@ -1457,7 +1541,7 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     }
 
     it('runs only the top screen’s delays and keys while an overlay is open', async () => {
-      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), COVERED)
+      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), coveredCanvas(true))
       await page.evaluate(() => (window as unknown as Fixture).play('home'))
       const home = await screen('home')
       /* a real click focuses the screen that opens the overlay */
@@ -1478,7 +1562,7 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     })
 
     it('hands the focus back to the uncovered screen as nested overlays close', async () => {
-      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), COVERED)
+      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), coveredCanvas(false))
       await page.evaluate(() => (window as unknown as Fixture).play('home'))
       const home = await screen('home')
       await home.$eval('#help', (el) => (el as HTMLElement).focus())

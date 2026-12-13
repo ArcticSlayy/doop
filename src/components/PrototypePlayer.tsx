@@ -54,7 +54,9 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CommentIcon,
+  ExitFullScreenIcon,
   ExportIcon,
+  FullScreenIcon,
   HistoryIcon,
   HotspotIcon,
   ScalingIcon,
@@ -70,6 +72,7 @@ import {
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
 import { t as translate, useT } from '@/lib/i18n'
+import { usePlayerFullScreen } from '@/hooks/use-player-full-screen'
 
 type Point = { x: number; y: number }
 
@@ -230,6 +233,7 @@ export function PrototypePlayer({
      Figma's does, and the next one brings them back; they keep their room,
      so the screens neither move nor rescale */
   const [chromeHidden, setChromeHidden] = useState(false)
+  const fullScreen = usePlayerFullScreen()
 
   const [scaling, setScalingState] = useState(readProtoScaling)
   const setScaling = (next: ProtoScaling) => {
@@ -489,10 +493,14 @@ export function PrototypePlayer({
       back()
   }
 
-  /* Escape: an open overlay closes first; then the screen's own key:Escape
-     interaction; then, over the editor, the player itself. Comment mode
-     goes before all of them: Esc leaves it as it does on the canvas */
+  /* Escape: full screen the player entered goes first; then comment mode,
+     which Esc leaves as it does on the canvas; then an open overlay; then
+     the screen's own key:Escape interaction; then, over the editor, the
+     player itself */
   function escape() {
+    /* the shell's window: a browser leaves its own full screen on Esc
+       before the page sees the key */
+    if (fullScreen.leave()) return
     if (commentingRef.current && canComment) return setCommenting(false)
     if (overlaysRef.current.length) return closeOverlay()
     const win = topWindow()
@@ -544,9 +552,9 @@ export function PrototypePlayer({
   }
 
   /* the latest handlers for the listeners below, which subscribe once */
-  const handlers = useRef({ escape, back, jumpTo, release, topWindow, commentKey, sideStep })
+  const handlers = useRef({ escape, back, jumpTo, release, topWindow, commentKey, sideStep, fullScreenKey })
   useLayoutEffect(() => {
-    handlers.current = { escape, back, jumpTo, release, topWindow, commentKey, sideStep }
+    handlers.current = { escape, back, jumpTo, release, topWindow, commentKey, sideStep, fullScreenKey }
   })
 
   useEffect(() => {
@@ -565,7 +573,9 @@ export function PrototypePlayer({
       if (e.key === 'Escape') return handlers.current.escape()
       if (e.repeat || e.metaKey || e.ctrlKey) return
       const win = handlers.current.topWindow()
-      if (pressedKey(e) === 'c' && !e.altKey && !e.shiftKey && handlers.current.commentKey(win)) return
+      const letter = e.altKey || e.shiftKey ? '' : pressedKey(e)
+      if (letter === 'c' && handlers.current.commentKey(win)) return
+      if (letter === 'f' && handlers.current.fullScreenKey(win)) return
       postToFrame(win, { type: 'doop:proto-key', key: e.key })
     }
     const onUp = () => handlers.current.release()
@@ -620,6 +630,19 @@ export function PrototypePlayer({
     if (!win) return toggleComments()
     askKey(win, 'c')
       .then((handled) => !handled && toggleComments())
+      .catch(console.error)
+    return true
+  }
+
+  /** Like C, offer F to the screen before using the player shortcut. */
+  function fullScreenKey(win: Window | undefined): boolean {
+    if (!fullScreen.available) return false
+    if (!win) {
+      fullScreen.toggle()
+      return true
+    }
+    askKey(win, 'f')
+      .then((handled) => !handled && fullScreen.toggle())
       .catch(console.error)
     return true
   }
@@ -705,8 +728,12 @@ export function PrototypePlayer({
 
   return (
     <div
-      /* below the shell's tab strip, by the --app-inset contract (App.tsx) */
-      className="fixed inset-x-0 bottom-0 top-[var(--app-inset,0px)] z-[80] flex flex-col overflow-hidden bg-code"
+      /* below the shell's tab strip, by the --app-inset contract (App.tsx);
+         full screen, over it (the strip and the Windows caption buttons) */
+      className={cn(
+        'fixed inset-x-0 bottom-0 flex flex-col overflow-hidden bg-code',
+        fullScreen.on ? 'top-0 z-[960]' : 'top-[var(--app-inset,0px)] z-[80]',
+      )}
       role="dialog"
       aria-label={t('panels.protoAria', { name: shownFrame?.name ?? t('panels.protoMissingLower') })}
       /* hidden, the bar and the pager keep their room, and a click there
@@ -766,6 +793,18 @@ export function PrototypePlayer({
               </IconButton>
             )}
             <ScalingMenu scaling={scaling} onChange={setScaling} />
+            {fullScreen.available && (
+              <IconButton
+                size="sm"
+                className={playerBtn}
+                aria-label={t(fullScreen.on ? 'panels.protoExitFullScreen' : 'panels.protoFullScreen')}
+                title={t(fullScreen.on ? 'panels.protoExitFullScreenTitle' : 'panels.protoFullScreenTitle')}
+                data-proto-full-screen=""
+                onClick={fullScreen.toggle}
+              >
+                {fullScreen.on ? <ExitFullScreenIcon size="rail" /> : <FullScreenIcon size="rail" />}
+              </IconButton>
+            )}
             {onClose && canvasId && (
               <IconButton
                 size="sm"
@@ -843,6 +882,7 @@ export function PrototypePlayer({
                   layout={layout}
                   interactive={role !== 'from' && !overlays.length}
                   commenting={commentsOn && role === 'still' && !overlays.length}
+                  onNotice={flash}
                   onReady={onScreenReady}
                 />
               </div>
@@ -905,6 +945,7 @@ export function PrototypePlayer({
                     layout={frame ? { width: frame.width, height: frame.height, scale } : undefined}
                     interactive={index === overlays.length - 1}
                     commenting={commentsOn && index === overlays.length - 1}
+                    onNotice={flash}
                     onReady={() => onOverlayReady(entry)}
                   />
                 </div>
@@ -995,6 +1036,9 @@ function PagerControls({ place, onStep }: { place: PagerPlace; onStep: (frameId:
 }
 
 const playerBtn = 'text-code-ink/80 hover:bg-white/10 hover:text-code-ink'
+/* the player's menus: above the player, which sits over every other layer of
+   the editor, and in full screen over the shell's tab strip too */
+const menuLayer = 'z-[970]'
 /* hidden UI keeps its room, so the screens stay put at the same scale */
 const chromeOff = 'invisible'
 
@@ -1033,7 +1077,7 @@ function FrameMenu({
       <DropdownMenuContent
         width="lg"
         align="start"
-        className="z-[90] max-h-[min(70vh,480px)] overflow-y-auto"
+        className={cn(menuLayer, 'max-h-[min(70vh,480px)] overflow-y-auto')}
         data-proto-menu=""
         onKeyDown={(e) => e.stopPropagation()}
         onCloseAutoFocus={(e) => {
@@ -1078,10 +1122,9 @@ function ScalingMenu({ scaling, onChange }: { scaling: ProtoScaling; onChange: (
           <ScalingIcon size="rail" />
         </IconButton>
       </DropdownMenuTrigger>
-      {/* above the player, which sits over every other layer of the editor */}
       <DropdownMenuContent
         width="md"
-        className="z-[90]"
+        className={menuLayer}
         data-proto-menu=""
         onKeyDown={(e) => e.stopPropagation()}
         /* a closed menu hands the keys back to the prototype: the screen that
@@ -1166,6 +1209,7 @@ function ProtoScreen({
   onMessage,
   onSideButton,
   commenting,
+  onNotice,
 }: {
   entry: Entry
   frame: Frame | undefined
@@ -1181,6 +1225,8 @@ function ProtoScreen({
   onSideButton: (direction: SideButtonStep) => void
   /** the top screen while the viewer comments: clicks pin comments */
   commenting: boolean
+  /** a line for the player's own notice, which shows over the player where the canvas's toast cannot */
+  onNotice: (message: string) => void
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [booted, setBooted] = useState(false)
@@ -1296,6 +1342,7 @@ function ProtoScreen({
         height={height}
         rendered={rendered}
         commenting={commenting}
+        onNotice={onNotice}
       />
     </div>
   )

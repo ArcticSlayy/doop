@@ -370,4 +370,8 @@ export const panels: Catalog['panels'] = {
   pagesFindClose: '关闭查找',
   protoScaleAuto: '自动',
   protoScaleAutoHint: '适应屏幕，长页面可滚动',
+  protoFullScreen: '全屏',
+  protoFullScreenTitle: '全屏 (F)',
+  protoExitFullScreen: '退出全屏',
+  protoExitFullScreenTitle: '退出全屏 (Esc)',
 }
