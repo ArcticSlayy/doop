@@ -1843,4 +1843,117 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       expect(await page.$('[data-comment-popover]')).not.toBeNull()
     })
   })
+  describe('returning to a screen', () => {
+    /* two hotspots on the start screen lead to the same screen, which has no
+       Back of its own: the player's Back button takes the viewer back */
+    const homeBody = (label: string) =>
+      `<h1 id="label">${label}</h1>
+       <button id="go" data-doop-on="click" data-doop-action="navigate:detail" data-doop-transition="push-left" data-doop-duration="120">Open</button>
+       <button id="photo" data-doop-on="click" data-doop-action="navigate:detail" data-doop-transition="push-left" data-doop-duration="120">Photo</button>`
+    const RETURN: Canvas = {
+      ...CANVAS,
+      frames: [frame('home', homeBody('v0')), frame('detail', '<button id="profile">Profile</button>', 500)],
+    }
+
+    /* the screen Back returned to is the only one up, drawn, and shows this HTML */
+    async function shownAgain(label: string) {
+      await page.waitForFunction(
+        () => {
+          const iframes = document.querySelectorAll<HTMLIFrameElement>('iframe[data-doop-proto-frame]')
+          const wrapper = iframes[0]?.closest<HTMLElement>('[data-proto-screen]')
+          return (
+            iframes.length === 1 &&
+            iframes[0]!.dataset.doopProtoFrame === 'home' &&
+            !!wrapper &&
+            getComputedStyle(wrapper).visibility === 'visible'
+          )
+        },
+        { timeout: 3000 },
+      )
+      const home = await screen('home')
+      await home.waitForFunction((want) => document.querySelector('#label')?.textContent === want, {}, label)
+    }
+
+    for (const synced of [false, true]) {
+      it(`renders the screen Back returns to every time, edited meanwhile${synced ? ', with the browser history' : ''}`, async () => {
+        await page.evaluate(
+          (canvas, synced) => {
+            const w = window as unknown as Fixture
+            w.seed(canvas)
+            if (synced) w.playSynced('home')
+            else w.play('home')
+          },
+          RETURN,
+          synced,
+        )
+        for (const [round, hotspot] of ['#go', '#photo', '#go'].entries()) {
+          const home = await screen('home')
+          await clickUntil(home, hotspot, async () => (await current()) === 'DETAIL')
+          await screen('detail')
+          /* an agent edits the screen while it is off the stack */
+          const label = `v${round + 1}`
+          await page.evaluate((html) => (window as unknown as Fixture).editFrame('home', html), doc(homeBody(label)))
+          await page.click('[aria-label="Back"]')
+          await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'HOME')
+          await shownAgain(label)
+        }
+      })
+    }
+  })
+
+  /* A menu opened as an overlay is drawn scaled down when the player is too
+     short for it. A pointer pressed where a link is drawn opens that link:
+     the iframe's transform maps the press into the frame's own coordinates */
+  it('opens the link a real pointer presses in a scaled overlay', async () => {
+    const links = ['Home', 'Founders', 'Newsletter', 'Community', 'Marketplace', 'About']
+    const tall = (f: Frame): Frame => ({ ...f, width: 390, height: 758 })
+    const menu = links
+      .map(
+        (link) =>
+          `<a id="${link}" style="display:block;height:110px" data-doop-on="click" data-doop-action="navigate:${link.toLowerCase()}">${link}</a>`,
+      )
+      .join('')
+    const canvas: Canvas = {
+      ...CANVAS,
+      frames: [
+        tall(frame('base', '<button id="burger" data-doop-on="click" data-doop-action="overlay:menu">Menu</button>')),
+        tall(frame('menu', menu, 500)),
+        ...links.map((link, i) => frame(link.toLowerCase(), `<button>${link}</button>`, 1000 + 500 * i)),
+      ],
+    }
+    /* 704px of stage for a 758px menu: Fit and the overlay margin draw it below 1x */
+    await page.setViewport({ width: 430, height: 800 })
+    await page.evaluate((c) => {
+      const w = window as unknown as Fixture
+      w.seed(c)
+      w.play('base')
+    }, canvas)
+    for (const link of ['Founders', 'Community', 'Marketplace']) {
+      const base = await screen('base')
+      await clickUntil(base, '#burger', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+      const handle = (await page.waitForSelector('[data-proto-overlay="menu"] iframe'))!
+      const content = (await handle.contentFrame())!
+      await content.waitForSelector(`#${link}`)
+      /* the overlay fades in once drawn; a press before its runtime is switched on is retried */
+      await page.waitForFunction(
+        () => getComputedStyle(document.querySelector('[data-proto-overlay]')!).opacity === '1',
+      )
+      const scale = await handle.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a)
+      expect(scale).toBeLessThan(0.95)
+      const box = (await handle.boundingBox())!
+      const at = await content.$eval(`#${link}`, (el) => {
+        const r = el.getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      })
+      const want = link.toUpperCase()
+      for (let attempt = 0; attempt < 20 && (await current()) !== want; attempt++) {
+        if (!(await page.$('[data-proto-overlay="menu"]'))) break
+        await page.mouse.click(box.x + at.x * scale, box.y + at.y * scale)
+        await sleep(50)
+      }
+      expect(await current()).toBe(want)
+      await page.click('[aria-label="Back"]')
+      await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'BASE')
+    }
+  })
 })
