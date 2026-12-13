@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot'
-import { editingFrame, frameBarrier, nextFrames, screenshotPath } from './browser'
+import { editingFrame, frameBarrier, nextFrames, screenshotPath, waitForFrameZoom } from './browser'
 import {
   drag,
   drawingPage,
@@ -302,6 +302,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.mouse.click(420, 450)
     await page.keyboard.press('Enter')
     await waitForFrames(1)
+    await waitForFrameZoom(page, 'iframe[title="Vector path"]')
     await visibleDrawing('Vector path')
     await frameBarrier(page, 'iframe[title="Vector path"]')
     await page.mouse.click(320, 300, { count: 2, delay: 60 })
@@ -357,6 +358,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.mouse.click(420, 450)
     await page.keyboard.press('Enter')
     await waitForFrames(1)
+    await waitForFrameZoom(page, 'iframe[title="Vector path"]')
     await visibleDrawing('Vector path')
     await page.mouse.click(320, 300, { count: 2, delay: 60 })
     await editorPoint(0, 'handleOut')
@@ -385,6 +387,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.mouse.click(560, 450)
     await page.keyboard.press('Enter')
     await waitForFrames(1)
+    await waitForFrameZoom(page, 'iframe[title="Vector path"]')
     await visibleDrawing('Vector path')
     await page.mouse.click(320, 300, { count: 2, delay: 60 })
     const opposite = await editorPoint(1, 'handleIn')
@@ -429,6 +432,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
       }
       if (standalone) frame.html = `<body data-doop-canvas-element="true">${frame.html}</body>`
       await seedFrames([frame])
+      await waitForFrameZoom(page, 'iframe[title="Curve frame"]')
       const rect = await visibleDrawing('Curve frame')
       await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2, { count: 2, delay: 60 })
       const first = await editorPoint(0)
@@ -554,6 +558,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.mouse.click(420, 450)
     await page.keyboard.press('Enter')
     await waitForFrames(1)
+    await waitForFrameZoom(page, 'iframe[title="Vector path"]')
     await visibleDrawing('Vector path')
     await page.mouse.click(320, 350, { count: 2, delay: 60 })
     const first = await editorPoint(0)
