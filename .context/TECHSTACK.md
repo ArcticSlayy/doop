@@ -620,8 +620,8 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   canvas (the handler's `access`), marks the agent present and adds the feedback waiting for it; the Doop Agent
   counts a call that changed how the canvas is organised (`arranged`) as delivered work. The other shared tools still
   have a handler on each surface. Tests: `agentToolParity.test.ts` (names, then each parameter's type, bounds and
-  requiredness, with the exceptions listed), `residentPageTools.test.ts` (the check), `sharedToolHandlers.test.ts`
-  (both surfaces answer alike), `zodWording.test.ts`.
+  requiredness, with the exceptions listed), `residentPageTools.chrome.test.ts` (the check), `sharedToolHandlers.test.ts`
+  (both surfaces answer alike), `zodWording.fast.test.ts`.
 - Pages over MCP (`server/mcp/tools/pages.ts`): `get_canvas` lists `pages` (id, name, `startFrameId`) and
   every frame's `pageId`, and narrows to one page with `page_id`; `create_canvas_page` adds an
   empty page at the end (`actions.createCanvasPage`, a server-minted id, `MAX_PAGES` enforced)
@@ -630,7 +630,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   the canvas itself (`actions.renameCanvas`, the app's own rename; a name it already has changes
   nothing). Agents' canvas names are capped at `MAX_CANVAS_NAME` as page names are at
   `MAX_PAGE_NAME`. The guide's "Frames and HTML" section says when a page beats a frame. Tests:
-  the page and `update_canvas` cases in `mcp-tools.test.ts`, `residentPageTools.test.ts` (the
+  the page and `update_canvas` cases in `mcp-tools.test.ts`, `residentPageTools.chrome.test.ts` (the
   resident has the same tool).
 - Fitting a frame to its content (`server/frameFit.ts`, `measureContent` in
   `server/screenshot.ts`): `fit_to_content` (`FIT_AXES`: `"height"`, `"width"`, `"both"`) on
@@ -672,7 +672,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   morphs every design into a standards-mode document (`FRAME_BOOTSTRAP`), and put the asset
   `<base>` in the document's `<head>`, never ahead of its doctype or inside a `<header>`; every
   render sizes its viewport through `frameViewport` / `designPx`. Tests: `frameFit.test.ts`, the
-  fit cases in `residentPageTools.test.ts` (`tests/measureGate.ts` holds a measure so a test can
+  fit cases in `residentPageTools.chrome.test.ts` (`tests/measureGate.ts` holds a measure so a test can
   change the frame mid-fit without a timer).
 - Feature usage events: a feature an agent can reach reports from the server through
   `captureFeature` (`server/featureEvents.ts`) at the REST route, MCP tool and resident tool, on the
