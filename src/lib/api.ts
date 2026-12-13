@@ -640,6 +640,17 @@ export const api = {
       body: JSON.stringify({ deviceId, ...result }),
     }),
   stopLocalAgent: () => req<{ ok: boolean }>('/api/local-agent/stop', { method: 'POST' }),
+  async workingCanvases(ids: string[]) {
+    const working: string[] = []
+    for (let i = 0; i < ids.length; i += 100) {
+      const batch = await req<string[]>('/api/desktop/working-canvases', {
+        method: 'POST',
+        body: JSON.stringify({ canvasIds: ids.slice(i, i + 100) }),
+      })
+      working.push(...batch)
+    }
+    return working
+  },
   listCanvases: () => req<CanvasMeta[]>('/api/canvases'),
   getCanvas: (id: string) => req<ClientCanvas>(`/api/canvases/${id}`),
   deleteCanvas: (id: string) => req(`/api/canvases/${id}`, { method: 'DELETE' }),
