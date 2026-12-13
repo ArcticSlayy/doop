@@ -783,7 +783,7 @@ server.listen({ port: PORT, host: HOST }, () => {
   store.setInUse((canvasId) => {
     /* an agent or a stream may touch any page; people pin the pages they look at */
     if ((agentPresences.get(canvasId)?.size ?? 0) > 0 || actions.isCanvasStreaming(canvasId)) return true
-    const people = room(canvasId)
+    const people = [...room(canvasId)]
     /* a browser from before page loading holds the whole canvas */
     if (people.some((conn) => !conn.onDemand)) return true
     const pages = new Set(people.flatMap((conn) => [...conn.shown]))
