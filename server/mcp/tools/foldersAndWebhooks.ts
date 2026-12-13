@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { registerWebhookTools } from '../../mcpWebhooks.ts'
-import { registerFolderTools } from '../../mcpFolders.ts'
+import { registerWebhookTools } from './webhooks.ts'
+import { registerFolderTools } from './folders.ts'
 import { type ToolContext } from '../context.ts'
 import { text, err } from '../responses.ts'
 export function registerFoldersAndWebhooksTools(

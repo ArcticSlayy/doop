@@ -1,3 +1,4 @@
+import { loadCanvas, loadCanvasContent } from '../middleware/canvasLoading.ts'
 import { canvasPages, framePageId, samePages } from '../../shared/pages.ts'
 import { normalizePageBackground } from '../../shared/pageBackground.ts'
 import express from 'express'
@@ -9,7 +10,7 @@ import { reportError } from '../errorReports.ts'
 import { requireCanvas, userActor } from '../middleware/canvasAccess.ts'
 
 export function mountPagesRoutes(app: express.Express) {
-  app.put('/api/canvases/:id/pages', async (req, res) => {
+  app.put('/api/canvases/:id/pages', loadCanvas, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     const pages = req.body?.pages
@@ -45,7 +46,7 @@ export function mountPagesRoutes(app: express.Express) {
   })
 
   /* a page's own canvas color (`#rrggbb`); null puts the theme paper back */
-  app.put('/api/canvases/:id/pages/:pageId/background', async (req, res) => {
+  app.put('/api/canvases/:id/pages/:pageId/background', loadCanvasContent, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     const color: unknown = req.body?.color
@@ -62,7 +63,7 @@ export function mountPagesRoutes(app: express.Express) {
   })
 
   /* the frame a page's prototype flow starts on; null clears it */
-  app.put('/api/canvases/:id/pages/:pageId/flow-start', async (req, res) => {
+  app.put('/api/canvases/:id/pages/:pageId/flow-start', loadCanvasContent, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     const frameId: unknown = req.body?.frameId
@@ -86,7 +87,7 @@ export function mountPagesRoutes(app: express.Express) {
   /* Ruler guides, one per request so two people dragging different guides
    never overwrite each other. The id is the client's, which lets undo put
    a removed guide back as itself. */
-  app.put('/api/canvases/:id/guides/:guideId', async (req, res) => {
+  app.put('/api/canvases/:id/guides/:guideId', loadCanvasContent, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     const guide = parseGuide(
@@ -104,7 +105,7 @@ export function mountPagesRoutes(app: express.Express) {
     }
   })
 
-  app.delete('/api/canvases/:id/guides/:guideId', async (req, res) => {
+  app.delete('/api/canvases/:id/guides/:guideId', loadCanvasContent, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     const actor = userActor(req)
@@ -113,7 +114,7 @@ export function mountPagesRoutes(app: express.Express) {
     res.json({ ok: true })
   })
 
-  app.post('/api/canvases/:id/pages/:pageId/duplicate', async (req, res) => {
+  app.post('/api/canvases/:id/pages/:pageId/duplicate', loadCanvasContent, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     if (!canvasPages(canvas).some((page) => page.id === req.params.pageId))

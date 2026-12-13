@@ -89,7 +89,6 @@ import {
   canvasWriteRefusal,
 } from './middleware/errors.ts'
 import { withComposedFrames } from './middleware/frameComposition.ts'
-import { loadFirst, canvasRouteTarget, frameRouteTarget, commentRouteTarget } from './middleware/canvasLoading.ts'
 import { mountMeRoutes } from './routes/me.ts'
 import { mountMcpConsentRoutes } from './routes/mcpConsent.ts'
 import { mountCanvasSettingsRoutes } from './routes/canvasSettings.ts'
@@ -659,12 +658,6 @@ app.use('/api', (req, res, next) => {
   res.json = (body?: unknown) => json(withComposedFrames(body))
   next()
 })
-
-app.use('/api/canvases/:id', loadFirst(canvasRouteTarget))
-
-app.use('/api/frames/:id', loadFirst(frameRouteTarget))
-
-app.use('/api/comments/:id', loadFirst(commentRouteTarget))
 
 mountMeRoutes(app)
 

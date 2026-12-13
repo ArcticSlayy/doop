@@ -1,3 +1,4 @@
+import { loadCanvas } from '../middleware/canvasLoading.ts'
 import { geminiCloudWorkerFor } from '../geminiCloudRuns.ts'
 import express from 'express'
 import * as actions from '../actions.ts'
@@ -17,7 +18,7 @@ export function mountGithubRoutes(app: express.Express) {
    stored PAT is a standing credential, so link-edit visitors must not be
    able to create or exercise a connection. Tokens never leave the server. */
 
-  app.get('/api/canvases/:id/github', async (req, res) => {
+  app.get('/api/canvases/:id/github', loadCanvas, async (req, res) => {
     const c = await requireDurableCanvas(req, res, req.params.id)
     if (!c) return
     const connections = await github.listConnections(c.id)
@@ -26,7 +27,7 @@ export function mountGithubRoutes(app: express.Express) {
     )
   })
 
-  app.post('/api/canvases/:id/github', async (req, res) => {
+  app.post('/api/canvases/:id/github', loadCanvas, async (req, res) => {
     const c = await requireDurableCanvas(req, res, req.params.id)
     if (!c) return
     try {
@@ -60,7 +61,7 @@ export function mountGithubRoutes(app: express.Express) {
     res.json({ enabled: githubApp.appEnabled(), slug: githubApp.appSlug() })
   })
 
-  app.post('/api/canvases/:id/github/app/start', async (req, res) => {
+  app.post('/api/canvases/:id/github/app/start', loadCanvas, async (req, res) => {
     const c = await requireDurableCanvas(req, res, req.params.id)
     if (!c) return
     if (!githubApp.appEnabled()) return res.status(400).json({ error: 'the GitHub App is not configured' })
@@ -72,7 +73,7 @@ export function mountGithubRoutes(app: express.Express) {
   /* "Add repositories on GitHub" from the repo picker: a plain link the
    picker opens in a new tab, straight to the install screen with a state
    for this canvas, so a fresh install on another account returns here too. */
-  app.get('/api/canvases/:id/github/app/install', async (req, res) => {
+  app.get('/api/canvases/:id/github/app/install', loadCanvas, async (req, res) => {
     const c = await requireDurableCanvas(req, res, req.params.id)
     if (!c) return
     if (!githubApp.appEnabled()) return res.status(400).json({ error: 'the GitHub App is not configured' })
@@ -148,7 +149,7 @@ export function mountGithubRoutes(app: express.Express) {
     return fail(state.canvasId, 'GitHub couldn’t confirm you own that installation — try connecting again')
   })
 
-  app.get('/api/canvases/:id/github/app/repos', async (req, res) => {
+  app.get('/api/canvases/:id/github/app/repos', loadCanvas, async (req, res) => {
     const c = await requireDurableCanvas(req, res, req.params.id)
     if (!c) return
     const grants = githubApp.redeemInstallPass(String(req.query.pass ?? ''), c.id)
@@ -156,14 +157,14 @@ export function mountGithubRoutes(app: express.Express) {
     res.json(githubApp.listReposAcross(grants))
   })
 
-  app.delete('/api/canvases/:id/github/:connId', async (req, res) => {
+  app.delete('/api/canvases/:id/github/:connId', loadCanvas, async (req, res) => {
     if (!(await requireDurableCanvas(req, res, req.params.id))) return
     if (!(await github.deleteConnection(req.params.id, req.params.connId)))
       return res.status(404).json({ error: 'connection not found' })
     res.json({ ok: true })
   })
 
-  app.post('/api/canvases/:id/github/:connId/analyze', async (req, res) => {
+  app.post('/api/canvases/:id/github/:connId/analyze', loadCanvas, async (req, res) => {
     const c = await requireDurableCanvas(req, res, req.params.id)
     if (!c) return
     const conn = await github.getConnection(c.id, req.params.connId)
@@ -201,7 +202,7 @@ export function mountGithubRoutes(app: express.Express) {
     }
   }
 
-  app.post('/api/canvases/:id/github/:connId/import', async (req, res) => {
+  app.post('/api/canvases/:id/github/:connId/import', loadCanvas, async (req, res) => {
     const c = await requireDurableCanvas(req, res, req.params.id)
     if (!c) return
     // The pilot owns this user's routing. Reject before analysis, metering or

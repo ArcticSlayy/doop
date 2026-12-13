@@ -1,3 +1,4 @@
+import { loadCanvas, loadFrame } from '../middleware/canvasLoading.ts'
 import express from 'express'
 import { handleMcpRequest } from '../mcp.ts'
 import { fitExportScale, fullFrameRenderScale, parseExportScale } from '../../shared/exportScale.ts'
@@ -5,7 +6,7 @@ import { requireFrame, requireCanvas } from '../middleware/canvasAccess.ts'
 import { sendRenderFailure } from '../middleware/renderFailure.ts'
 
 export function mountExportsRoutes(app: express.Express) {
-  app.get('/api/frames/:id/screenshot.png', async (req, res) => {
+  app.get('/api/frames/:id/screenshot.png', loadFrame, async (req, res) => {
     const frame = await requireFrame(req, res, req.params.id, 'view')
     if (!frame) return
     try {
@@ -22,7 +23,7 @@ export function mountExportsRoutes(app: express.Express) {
    picks frames, pages in the order listed, else ?page=<pageId> (default the
    first page) takes every visible frame there, in reading order. A GET so a read-only
    impersonation session can export too. */
-  app.get('/api/canvases/:id/export.pdf', async (req, res) => {
+  app.get('/api/canvases/:id/export.pdf', loadCanvas, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'view')
     if (!canvas) return
     const pdf = await import('../pdfExport.ts')

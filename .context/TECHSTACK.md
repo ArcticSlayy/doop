@@ -347,7 +347,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `/api/skills` for the scope it will make the canvas in. The composer also has a Skills button that
   writes the `/`, and its menu ends with "New skill", the skills card's form via `?skill=new`. Tests: `skills.test.ts`, `skillsHttp.test.ts`, `residentSkills.test.ts`,
   `skillMenu.test.tsx`, `skillsCard.test.tsx`, `agentInstructionsSkills.test.tsx`.
-- GitHub import runners (`server/index.ts` import route, `server/githubRecon.ts`, `shared/agentLaunch.ts`,
+- GitHub import runners (`server/routes/github.ts` import route, `server/githubRecon.ts`, `shared/agentLaunch.ts`,
   `src/components/RepoAgentGuide.tsx`): the route answers who builds the cards (`runner`): the Doop Agent on a
   model account; the Claude Plan, whose desktop session gets the cards with `read_repo_files` / `finish_repo_card`
   harness tools (`runRepoCardsOnHarness`; it waits while the desktop is offline); or, with no Doop Agent but an MCP
@@ -382,7 +382,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
 - Outbound webhooks (`shared/webhooks.ts`, `server/webhooks.ts`, `server/webhookRoutes.ts`,
   `src/components/Webhooks.tsx`): a person registers URLs in Settings → Webhooks and Doop POSTs
   signed canvas events there, for every canvas they durably reach. Agents make them over MCP too
-  (`server/mcpWebhooks.ts`: `create_webhook`, `list_webhooks`, `test_webhook`, `delete_webhook`),
+  (`server/mcp/tools/webhooks.ts`: `create_webhook`, `list_webhooks`, `test_webhook`, `delete_webhook`),
   with less reach, since an agent reads text other people wrote and a hook it was talked into keeps
   sending: scoped to one canvas (`webhooks.canvas_id`, migration 0066) it edits with durable access,
   `MAX_AGENT_WEBHOOKS_PER_CANVAS` there inside the account's cap, labelled with the agent's name
@@ -622,7 +622,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   have a handler on each surface. Tests: `agentToolParity.test.ts` (names, then each parameter's type, bounds and
   requiredness, with the exceptions listed), `residentPageTools.test.ts` (the check), `sharedToolHandlers.test.ts`
   (both surfaces answer alike), `zodWording.test.ts`.
-- Pages over MCP (`server/mcp.ts`): `get_canvas` lists `pages` (id, name, `startFrameId`) and
+- Pages over MCP (`server/mcp/tools/pages.ts`): `get_canvas` lists `pages` (id, name, `startFrameId`) and
   every frame's `pageId`, and narrows to one page with `page_id`; `create_canvas_page` adds an
   empty page at the end (`actions.createCanvasPage`, a server-minted id, `MAX_PAGES` enforced)
   and returns it for `create_frame`'s `pageId`; `set_canvas_pages` stays the whole-list call for
@@ -1076,7 +1076,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   command carries its surface (`inline: 'mcp' | 'resident'`) and the host checks the HTML it adds
   for inline data against the frame as the host holds it, by that surface's rule (`heldForms` for
   MCP, read lazily; stored HTML for the resident; a chunk joined to its stream's tail). Contract for every host: always a promise, a failure only its rejection, awaited
-  inside an operation that awaits (REST through `writeRoute` in `server/index.ts`, which hands a
+  inside an operation that awaits (REST through `writeRoute` in `server/middleware/errors.ts`, which hands a
   rejection to `undoRequest`; MCP and resident tool calls), so a
   rejection undoes the operation. The entry refuses a frame on another canvas than `canvasId`
   (`CanvasMismatchError`) and enforces a command's `ifUpdatedAt` as it writes
@@ -1180,7 +1180,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   a 12 GB heap cap; on 2026-11-16 a canvas of 804 frames on 31 pages (163 MB of HTML, its heaviest page 33
   frames and 19 MB) could not open, since its init carried every page. Tests: `lazyFrameHtml.test.ts`,
   `lazyFrameHtmlHttp.test.ts` (a restart, then REST, the room, MCP and an idle drop), `pageLoadingHttp.test.ts`.
-- Pages over the room (`server/index.ts`, `src/lib/ws.ts`, `src/lib/pages.ts`): a browser's `join` says
+- Pages over the room (`server/realtime/pages.ts`, `src/lib/ws.ts`, `src/lib/pages.ts`): a browser's `join` says
   `pagesOnDemand` and names the page it opens on (`pageId`: the page it shows on a rejoin or the URL names;
   `frameId`: a frame the URL links), which the server resolves with the browser's own rule (`openingPageId`,
   now in `shared/pages.ts`). `init` carries every frame's metadata (`WireCanvas`, `WireFrame`: a frame
@@ -2067,7 +2067,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   (`workspaces.personal_canvases`). Migration 0071. In memory beside workspace membership, written once the
   operation commits; a change refreshes the open rooms' roles. Agents: `list_folders`, `create_folder`,
   `update_folder`, `delete_folder` (refused while the folder holds canvases or subfolders), `move_canvas`,
-  `delete_canvas` (`server/mcpFolders.ts`); who a folder is shared with and the groups stay in the app. Tests:
+  `delete_canvas` (`server/mcp/tools/folders.ts`); who a folder is shared with and the groups stay in the app. Tests:
   `folders.server.test.ts`, `folderWrites.test.ts`.
 - Canvas access: `canvasRole` in `server/access.ts` gives owners, members and workspace members
   edit, and share-link visitors the link's level (`none` / `view` / `comment` / `edit`). REST,

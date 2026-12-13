@@ -1,3 +1,4 @@
+import { loadCanvas } from '../middleware/canvasLoading.ts'
 import { env } from '../env.ts'
 import { PRO_UPLOAD_BYTES } from '../../shared/billing.ts'
 import express from 'express'
@@ -10,6 +11,7 @@ export function mountUploadsRoutes(app: express.Express) {
    A capture stylesheet is stored with a fixed CSS media type and a 5 MB cap. */
   app.post(
     '/api/canvases/:id/assets',
+    loadCanvas,
     express.raw({ type: () => true, limit: PRO_UPLOAD_BYTES + 1024 }),
     async (req, res) => {
       const c = await requireCanvas(req, res, req.params.id, 'edit')

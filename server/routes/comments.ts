@@ -1,3 +1,4 @@
+import { loadCanvasContent, loadComment, loadFrame } from '../middleware/canvasLoading.ts'
 import { canvasPages } from '../../shared/pages.ts'
 import type { CommentAnchorInput } from '../../shared/comments.ts'
 import express from 'express'
@@ -16,6 +17,7 @@ export function mountCommentsRoutes(app: express.Express) {
    entry, and a rejection there undoes the request instead of leaving it unanswered */
   app.post(
     '/api/frames/:id/comments',
+    loadFrame,
     writeRoute(async (req, res) => {
       const frame = await requireFrame(req, res, req.params.id, 'comment')
       if (!frame) return
@@ -60,6 +62,7 @@ export function mountCommentsRoutes(app: express.Express) {
    design change, so it leaves sign-off alone. */
   app.post(
     '/api/frames/:id/element-id',
+    loadFrame,
     writeRoute(async (req, res) => {
       const frame = await requireFrame(req, res, req.params.id, 'comment')
       if (!frame) return
@@ -82,7 +85,7 @@ export function mountCommentsRoutes(app: express.Express) {
 
   /* a comment pinned to a point on the canvas (world coordinates on one of its
    pages) rather than to an element — metered exactly like an element comment */
-  app.post('/api/canvases/:id/comments', async (req, res) => {
+  app.post('/api/canvases/:id/comments', loadCanvasContent, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'comment')
     if (!canvas) return
     const { pageId, x, y, text } = req.body ?? {}
@@ -120,7 +123,7 @@ export function mountCommentsRoutes(app: express.Express) {
     res.json(comment)
   })
 
-  app.post('/api/comments/:id/replies', async (req, res) => {
+  app.post('/api/comments/:id/replies', loadComment, async (req, res) => {
     const found = await actions.comment(req.params.id)
     if (!found) return res.status(404).json({ error: 'comment not found' })
     if (!(await requireCanvas(req, res, found.canvasId, 'comment'))) return
@@ -156,7 +159,7 @@ export function mountCommentsRoutes(app: express.Express) {
     res.json(reply)
   })
 
-  app.post('/api/comments/:id/resolve', async (req, res) => {
+  app.post('/api/comments/:id/resolve', loadComment, async (req, res) => {
     const found = await actions.comment(req.params.id)
     if (!found) return res.status(404).json({ error: 'comment not found' })
     if (!(await requireCanvas(req, res, found.canvasId, 'comment'))) return
@@ -168,6 +171,7 @@ export function mountCommentsRoutes(app: express.Express) {
    writeRoute, as a new comment: a stamp's rejection undoes the request */
   app.patch(
     '/api/comments/:id/anchor',
+    loadComment,
     writeRoute(async (req, res) => {
       const found = await actions.comment(req.params.id)
       if (!found) return res.status(404).json({ error: 'comment not found' })
@@ -197,7 +201,7 @@ export function mountCommentsRoutes(app: express.Express) {
     }),
   )
 
-  app.post('/api/comments/:id/retry', async (req, res) => {
+  app.post('/api/comments/:id/retry', loadComment, async (req, res) => {
     const found = await actions.comment(req.params.id)
     if (!found) return res.status(404).json({ error: 'comment not found' })
     if (!(await requireCanvas(req, res, found.canvasId, 'edit'))) return

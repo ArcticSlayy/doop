@@ -3,16 +3,8 @@ import express from 'express'
 import { store, type HoldScope } from '../store.ts'
 import * as actions from '../actions.ts'
 
-/* Every route naming a canvas, frame or comment gets the frame HTML its
-   handler reads loaded before it runs (store.loadPages), so handlers keep
-   reading the store synchronously, and the canvas held until the response is
-   done, so a handler awaiting something slow (an import, a render) keeps it.
-   A frame's routes load the frame's page and the canvas's component mains
-   (store.loadForFrames); a canvas's routes load the whole canvas, except the
-   ones below that read no frame HTML or name the frames they work on, so
-   opening and editing one page of a large canvas never reads the others.
-   Behind the session gate, so only a signed-in request can bring a canvas
-   into memory. */
+/* Each route declares what it needs after the session gate. The handler still checks
+   access and handles missing targets. Keep loaded pages until the response closes. */
 /** What a route reads: loaded before it runs, and held (`scope`) until its response is done. */
 type LoadTarget = { canvasId: string; load: () => Promise<unknown>; scope?: HoldScope }
 
@@ -28,78 +20,56 @@ const framesOfCanvas = (canvasId: string, frameIds: readonly string[]): LoadTarg
  *  that (store.loadContent). Nothing is held: no page is read for it. */
 const contentOf = (canvasId: string): LoadTarget => ({ canvasId, load: () => store.loadContent(canvasId) })
 
-export function loadFirst(
-  target: (req: express.Request) => LoadTarget | undefined | Promise<LoadTarget | undefined>,
-): express.RequestHandler {
-  return (req, res, next) => {
-    const load = (found: LoadTarget | undefined) => {
-      if (!found) return next()
-      found.load().then(() => {
-        if (found.scope) res.once('close', store.hold(found.canvasId, found.scope))
-        next()
-      }, next)
+type RouteParams = { id: string; canvasId?: string }
+
+function loadFirst(
+  target: (req: express.Request<RouteParams>) => LoadTarget | undefined | Promise<LoadTarget | undefined>,
+) {
+  return async <P extends RouteParams>(req: express.Request<P>, res: express.Response, next: express.NextFunction) => {
+    const found = await target(req)
+    if (found) {
+      await found.load()
+      if (found.scope && !res.closed) res.once('close', store.hold(found.canvasId, found.scope))
     }
-    const found = target(req)
-    if (found instanceof Promise) found.then(load, next)
-    else load(found)
+    next()
   }
 }
 
-/** Canvas routes that read no frame HTML: only what is kept with the open canvas is loaded for them. */
-const HTML_FREE_CANVAS_ROUTES: readonly [method: string, path: RegExp][] = [
-  ['GET', /^\/(activity|agents|fonts|members|component-libraries|components\/[^/]+\/revisions)$/],
-  ['PUT', /^\/(thumbnail|guides\/[^/]+|pages\/[^/]+\/(background|flow-start))$/],
-  ['DELETE', /^\/guides\/[^/]+$/],
-  /* a canvas comment is pinned to a page point; a copy reads its own page (store.duplicatePage) */
-  ['POST', /^\/(comments|pages\/[^/]+\/duplicate)$/],
-]
+function onCanvas(id: string, load: (id: string) => LoadTarget) {
+  return store.getCanvas(id) ? load(id) : undefined
+}
 
-/** What a canvas route reads: nothing, the frames it names, the page it draws
- *  on, or (any other route) the whole canvas. */
-export function canvasRouteTarget(req: express.Request): LoadTarget | undefined {
-  const canvasId = String(req.params.id)
+export const loadCanvas = loadFirst((req) => onCanvas(req.params.canvasId ?? req.params.id, wholeCanvas))
+export const loadCanvasContent = loadFirst((req) => onCanvas(req.params.id, contentOf))
+export const loadNewFramePage = loadFirst((req) => {
+  const canvasId = req.params.id
   const canvas = store.getCanvas(canvasId)
-  if (!canvas) return undefined
-  if (HTML_FREE_CANVAS_ROUTES.some(([method, path]) => req.method === method && path.test(req.path)))
-    return contentOf(canvasId)
-  const body: unknown = req.body
-  /* a ticket for the actor: the frame the browser is about to edit there, so
-     the server follows the actor with that frame known (store.loadForFrames).
-     A request naming no frame (a browser from before) loads the canvas whole */
-  const ticketFrame = req.query.frameId
-  if (req.method === 'GET' && req.path === '/actor' && typeof ticketFrame === 'string') {
-    if (store.getFrame(ticketFrame)?.canvasId === canvasId) return framesOfCanvas(canvasId, [ticketFrame])
-  }
-  if (req.method === 'POST' && req.path === '/frames') {
-    const named = (body as { pageId?: unknown } | undefined)?.pageId
-    const pageId = typeof named === 'string' ? named : canvasPages(canvas)[0]!.id
-    return { canvasId, load: () => store.loadForPage(canvasId, pageId), scope: store.pageScope(canvasId, pageId) }
-  }
-  if (req.method === 'PUT' && req.path === '/stack') {
-    const writes = (body as { frames?: unknown } | undefined)?.frames
-    const ids = Array.isArray(writes)
-      ? writes.flatMap((w: { id?: unknown }) => (typeof w?.id === 'string' ? [w.id] : []))
-      : []
-    return framesOfCanvas(canvasId, ids)
-  }
-  return wholeCanvas(canvasId)
-}
-
-/** What a frame route reads: the frame's page and the component mains, except
- *  a deletion (a deleted main's component looks for it in every frame) and the
- *  instance routes (they work across the canvas), which load it whole. */
-export function frameRouteTarget(req: express.Request): LoadTarget | undefined {
-  const frameId = String(req.params.id)
-  const canvasId = store.getFrame(frameId)?.canvasId
-  if (!canvasId) return undefined
-  if ((req.method === 'DELETE' && req.path === '/') || req.path.startsWith('/instances')) return wholeCanvas(canvasId)
-  return framesOfCanvas(canvasId, [frameId])
-}
+  if (!canvas) return
+  const named = req.body?.pageId
+  const pageId = typeof named === 'string' ? named : canvasPages(canvas)[0]!.id
+  return { canvasId, load: () => store.loadForPage(canvasId, pageId), scope: store.pageScope(canvasId, pageId) }
+})
+export const loadStackFrames = loadFirst((req) => {
+  const writes: unknown = req.body?.frames
+  const ids = Array.isArray(writes)
+    ? writes.flatMap((w: { id?: unknown }) => (typeof w?.id === 'string' ? [w.id] : []))
+    : []
+  return onCanvas(req.params.id, (id) => framesOfCanvas(id, ids))
+})
+export const loadFrame = loadFirst((req) => {
+  const id = req.params.id
+  const canvasId = store.getFrame(id)?.canvasId
+  if (canvasId) return framesOfCanvas(canvasId, [id])
+})
+export const loadFrameCanvas = loadFirst((req) => {
+  const canvasId = store.getFrame(req.params.id)?.canvasId
+  if (canvasId) return wholeCanvas(canvasId)
+})
 
 /** What a comment route reads: the frame it is pinned to and the frame a
  *  move takes it to (an element's id is stamped there). A canvas comment reads none.
  *  Finding the comment reads its canvas's comments when they are not in memory. */
-export async function commentRouteTarget(req: express.Request): Promise<LoadTarget | undefined> {
+export const loadComment = loadFirst(async (req) => {
   const comment = await actions.comment(String(req.params.id))
   if (!comment) return undefined
   const canvasId = comment.canvasId
@@ -109,4 +79,4 @@ export async function commentRouteTarget(req: express.Request): Promise<LoadTarg
   )
   if (!frameIds.length) return contentOf(canvasId)
   return framesOfCanvas(canvasId, frameIds)
-}
+})

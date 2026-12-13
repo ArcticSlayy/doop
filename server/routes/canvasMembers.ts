@@ -1,3 +1,4 @@
+import { loadCanvas, loadCanvasContent } from '../middleware/canvasLoading.ts'
 import express from 'express'
 import { eq, inArray } from 'drizzle-orm'
 import { store } from '../store.ts'
@@ -20,7 +21,7 @@ export function mountCanvasMembersRoutes(app: express.Express) {
   /* themselves); the people list is visible to anyone with access.      */
   /* ------------------------------------------------------------------ */
 
-  app.get('/api/canvases/:id/members', async (req, res) => {
+  app.get('/api/canvases/:id/members', loadCanvasContent, async (req, res) => {
     const c = await requireCanvas(req, res, req.params.id, 'view')
     if (!c) return
     const ids = [...(c.ownerId ? [c.ownerId] : []), ...(c.memberIds ?? [])]
@@ -50,7 +51,7 @@ export function mountCanvasMembersRoutes(app: express.Express) {
 
   /* the people a comment may @mention (owner, members, workspace members),
    names and faces only, for the comment field's picker */
-  app.get('/api/canvases/:id/people', async (req, res) => {
+  app.get('/api/canvases/:id/people', loadCanvas, async (req, res) => {
     const c = await requireCanvas(req, res, req.params.id, 'comment')
     if (!c) return
     mentionablePeople(c)
@@ -61,7 +62,7 @@ export function mountCanvasMembersRoutes(app: express.Express) {
       })
   })
 
-  app.post('/api/canvases/:id/members', async (req, res) => {
+  app.post('/api/canvases/:id/members', loadCanvas, async (req, res) => {
     const c = await requireCanvas(req, res, req.params.id, 'edit')
     if (!c) return
     if (!(await canManageCanvas(req.user!.id, c)))
@@ -91,7 +92,7 @@ export function mountCanvasMembersRoutes(app: express.Express) {
   })
 
   /* What one invited person may do on the canvas: view, comment or edit. */
-  app.patch('/api/canvases/:id/members/:userId', async (req, res) => {
+  app.patch('/api/canvases/:id/members/:userId', loadCanvas, async (req, res) => {
     const c = await requireCanvas(req, res, req.params.id, 'edit')
     if (!c) return
     if (!(await canManageCanvas(req.user!.id, c)))
@@ -105,7 +106,7 @@ export function mountCanvasMembersRoutes(app: express.Express) {
 
   /* Take someone off the canvas: whoever may invite (its owner, the workspace's
    admins), or the person themselves, leaving */
-  app.delete('/api/canvases/:id/members/:userId', async (req, res) => {
+  app.delete('/api/canvases/:id/members/:userId', loadCanvas, async (req, res) => {
     const c = await requireCanvas(req, res, req.params.id, 'view')
     if (!c) return
     if (!(await canManageCanvas(req.user!.id, c)) && req.params.userId !== req.user!.id)

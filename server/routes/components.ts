@@ -1,3 +1,4 @@
+import { loadCanvas, loadCanvasContent } from '../middleware/canvasLoading.ts'
 import {
   componentDetail,
   findComponent,
@@ -78,7 +79,7 @@ export function mountComponentsRoutes(app: express.Express) {
     expectedRev: z.number().optional(),
   })
 
-  app.get('/api/canvases/:id/components', async (req, res) => {
+  app.get('/api/canvases/:id/components', loadCanvas, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'view')
     if (!canvas) return
     /* each one's earlier revisions are listed with it */
@@ -93,7 +94,7 @@ export function mountComponentsRoutes(app: express.Express) {
    components is listed too (the panel shows it greyed), so the list reads like
    Home. Importing takes edit, and this walks every canvas the person can read,
    so a viewer gets no such scan */
-  app.get('/api/canvases/:id/component-libraries', async (req, res) => {
+  app.get('/api/canvases/:id/component-libraries', loadCanvasContent, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     const shared = librariesForCanvas(canvas)
@@ -128,7 +129,7 @@ export function mountComponentsRoutes(app: express.Express) {
   /* this canvas and the workspace library: whether it may have one (and what is
    in the way), what it has published, and which of its linked components have
    a newer published state waiting to be pulled */
-  app.get('/api/canvases/:id/library', async (req, res) => {
+  app.get('/api/canvases/:id/library', loadCanvas, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'view')
     if (!canvas) return
     const block = libraryBlock(canvas)
@@ -163,7 +164,7 @@ export function mountComponentsRoutes(app: express.Express) {
     })
   })
 
-  app.post('/api/canvases/:id/library/publish', async (req, res) => {
+  app.post('/api/canvases/:id/library/publish', loadCanvas, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     const body = validated(res, libraryPublishSchema, req.body ?? {})
@@ -184,6 +185,7 @@ export function mountComponentsRoutes(app: express.Express) {
    canvases this person may edit and answers with what it did, canvas by canvas */
   app.post(
     '/api/canvases/:id/library/update-consumers',
+    loadCanvas,
     writeRoute(async (req, res) => {
       const canvas = await requireCanvas(req, res, req.params.id, 'edit')
       if (!canvas) return
@@ -219,7 +221,7 @@ export function mountComponentsRoutes(app: express.Express) {
   )
 
   /* stop sharing: the named components, or the whole library */
-  app.delete('/api/canvases/:id/library', async (req, res) => {
+  app.delete('/api/canvases/:id/library', loadCanvas, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'edit')
     if (!canvas) return
     const body = validated(res, libraryPublishSchema, req.body ?? {})
@@ -264,6 +266,7 @@ export function mountComponentsRoutes(app: express.Express) {
 
   app.post(
     '/api/canvases/:id/components',
+    loadCanvas,
     writeRoute(async (req, res) => {
       const canvas = await requireCanvas(req, res, req.params.id, 'edit')
       if (!canvas) return
@@ -301,6 +304,7 @@ export function mountComponentsRoutes(app: express.Express) {
 
   app.post(
     '/api/canvases/:id/components/import',
+    loadCanvas,
     writeRoute(async (req, res) => {
       const canvas = await requireCanvas(req, res, req.params.id, 'edit')
       if (!canvas) return
@@ -325,6 +329,7 @@ export function mountComponentsRoutes(app: express.Express) {
 
   app.patch(
     '/api/canvases/:id/components/:componentId',
+    loadCanvas,
     writeRoute<ComponentParams>(async (req, res) => {
       const canvas = await requireCanvas(req, res, req.params.id, 'edit')
       if (!canvas) return
@@ -343,6 +348,7 @@ export function mountComponentsRoutes(app: express.Express) {
 
   app.delete(
     '/api/canvases/:id/components/:componentId',
+    loadCanvas,
     writeRoute<ComponentParams>(async (req, res) => {
       const canvas = await requireCanvas(req, res, req.params.id, 'edit')
       if (!canvas) return
@@ -359,6 +365,7 @@ export function mountComponentsRoutes(app: express.Express) {
   /* a deleted component back in use (the `/restore` beside it puts a component back to an earlier revision) */
   app.post(
     '/api/canvases/:id/components/:componentId/undelete',
+    loadCanvas,
     writeRoute<ComponentParams>(async (req, res) => {
       const canvas = await requireCanvas(req, res, req.params.id, 'edit')
       if (!canvas) return
@@ -375,6 +382,7 @@ export function mountComponentsRoutes(app: express.Express) {
   /* every instance of a component turned into plain markup, in the background queue */
   app.post(
     '/api/canvases/:id/components/:componentId/detach-instances',
+    loadCanvas,
     writeRoute<ComponentParams>(async (req, res) => {
       const canvas = await requireCanvas(req, res, req.params.id, 'edit')
       if (!canvas) return
@@ -391,6 +399,7 @@ export function mountComponentsRoutes(app: express.Express) {
 
   app.post(
     '/api/canvases/:id/components/:componentId/restore',
+    loadCanvas,
     writeRoute<ComponentParams>(async (req, res) => {
       const canvas = await requireCanvas(req, res, req.params.id, 'edit')
       if (!canvas) return
@@ -407,7 +416,7 @@ export function mountComponentsRoutes(app: express.Express) {
 
   /* the revisions a component can be put back to, oldest first: what `init` and the
    `component` messages leave out, read when something shows them */
-  app.get('/api/canvases/:id/components/:componentId/revisions', async (req, res) => {
+  app.get('/api/canvases/:id/components/:componentId/revisions', loadCanvasContent, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'view')
     if (!canvas) return
     await store.loadRevisions(canvas.id)
@@ -418,6 +427,7 @@ export function mountComponentsRoutes(app: express.Express) {
 
   app.post(
     '/api/canvases/:id/components/:componentId/sync',
+    loadCanvas,
     writeRoute<ComponentParams>(async (req, res) => {
       const canvas = await requireCanvas(req, res, req.params.id, 'edit')
       if (!canvas) return
@@ -440,7 +450,7 @@ export function mountComponentsRoutes(app: express.Express) {
     }),
   )
 
-  app.get('/api/canvases/:id/components/:componentId/preview', async (req, res) => {
+  app.get('/api/canvases/:id/components/:componentId/preview', loadCanvas, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'view')
     if (!canvas) return
     /* ?library=<canvas>: a component the workspace library publishes, as published,

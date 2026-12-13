@@ -1,3 +1,4 @@
+import { loadCanvas } from '../middleware/canvasLoading.ts'
 import express from 'express'
 import { store } from '../store.ts'
 import * as actions from '../actions.ts'
@@ -18,7 +19,7 @@ export function mountDesignTokensRoutes(app: express.Express) {
   /* upsert a named design doc; empty markdown deletes it (same permission
    model as rename: any signed-in user with access) */
   /* doc history, newest first — '' markdown rows mark deletions */
-  app.get('/api/canvases/:id/guidelines/:name/history', async (req, res) => {
+  app.get('/api/canvases/:id/guidelines/:name/history', loadCanvas, async (req, res) => {
     if (!(await requireCanvas(req, res, req.params.id, 'view'))) return
     const rows = await persist.listGuidelineVersions(req.params.id, req.params.name.toLowerCase())
     res.json(rows.map((v) => ({ markdown: v.markdown, savedAt: v.savedAt, savedBy: v.savedBy })))
@@ -26,7 +27,7 @@ export function mountDesignTokensRoutes(app: express.Express) {
 
   /* design tokens (shared/designTokens.ts): the canvas's CSS custom properties.
    `?format=css|tailwind|md` exports them for a codebase; the default is JSON. */
-  app.get('/api/canvases/:id/tokens', async (req, res) => {
+  app.get('/api/canvases/:id/tokens', loadCanvas, async (req, res) => {
     if (!(await requireCanvas(req, res, req.params.id, 'view'))) return
     const tokens = store.getTokens(req.params.id)
     const themes = store.getTokenThemes(req.params.id)
@@ -45,6 +46,7 @@ export function mountDesignTokensRoutes(app: express.Express) {
   /* the token themes (light, dark, …), in display order; a theme that leaves takes its values along */
   app.put(
     '/api/canvases/:id/token-themes',
+    loadCanvas,
     writeRoute(async (req, res) => {
       if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
       let set: CanvasWriteResults['set-token-themes']
@@ -72,6 +74,7 @@ export function mountDesignTokensRoutes(app: express.Express) {
 
   app.post(
     '/api/canvases/:id/tokens',
+    loadCanvas,
     writeRoute(async (req, res) => {
       if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
       const inputs = Array.isArray(req.body?.tokens) ? req.body.tokens : [req.body]
@@ -110,6 +113,7 @@ export function mountDesignTokensRoutes(app: express.Express) {
   /* change, rename (newName) or delete (delete: true) one token by name */
   app.put(
     '/api/canvases/:id/tokens/:name',
+    loadCanvas,
     tokenEditRoute(
       (req) => ({ ...(typeof req.body === 'object' && req.body !== null ? req.body : {}), name: req.params.name }),
       (result) => ({ result }),
@@ -118,6 +122,7 @@ export function mountDesignTokensRoutes(app: express.Express) {
 
   app.delete(
     '/api/canvases/:id/tokens/:name',
+    loadCanvas,
     tokenEditRoute(
       (req) => ({ name: req.params.name, delete: true }),
       () => ({ ok: true }),
@@ -126,7 +131,7 @@ export function mountDesignTokensRoutes(app: express.Express) {
 
   /* the styleguide: the canvas's tokens and its guidelines as one markdown
    document — what a coding agent pulls into a repo as its DESIGN.md */
-  app.get('/api/canvases/:id/styleguide.md', async (req, res) => {
+  app.get('/api/canvases/:id/styleguide.md', loadCanvas, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'view')
     if (!canvas) return
     const tokens = store.getTokens(req.params.id)
@@ -146,7 +151,7 @@ export function mountDesignTokensRoutes(app: express.Express) {
     res.type('text/markdown').send(parts.join('\n\n') + '\n')
   })
 
-  app.put('/api/canvases/:id/guidelines/:name', async (req, res) => {
+  app.put('/api/canvases/:id/guidelines/:name', loadCanvas, async (req, res) => {
     if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
     const actor = userActor(req)
     const { markdown, x, y, title } = req.body ?? {}
@@ -178,7 +183,7 @@ export function mountDesignTokensRoutes(app: express.Express) {
   })
 
   /* design memory: pin/unpin reference frames, accept/dismiss rule proposals */
-  app.post('/api/canvases/:id/references', async (req, res) => {
+  app.post('/api/canvases/:id/references', loadCanvas, async (req, res) => {
     if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
     const actor = userActor(req)
     try {
@@ -190,7 +195,7 @@ export function mountDesignTokensRoutes(app: express.Express) {
     }
   })
 
-  app.delete('/api/canvases/:id/references/:refId', async (req, res) => {
+  app.delete('/api/canvases/:id/references/:refId', loadCanvas, async (req, res) => {
     if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
     const actor = userActor(req)
     if (!actions.unpinReference(req.params.id, req.params.refId, actor))
@@ -198,7 +203,7 @@ export function mountDesignTokensRoutes(app: express.Express) {
     res.json({ ok: true })
   })
 
-  app.post('/api/canvases/:id/proposals/:pid', async (req, res) => {
+  app.post('/api/canvases/:id/proposals/:pid', loadCanvas, async (req, res) => {
     if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
     const actor = userActor(req)
     const proposal = actions.resolveProposal(req.params.id, req.params.pid, !!req.body?.accept, actor)

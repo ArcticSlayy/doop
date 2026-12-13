@@ -1,3 +1,4 @@
+import { loadCanvas, loadCanvasContent } from '../middleware/canvasLoading.ts'
 import { landingPageOf } from '../componentLibrary.ts'
 import { withWireComponents } from '../../shared/components.ts'
 import express from 'express'
@@ -113,7 +114,7 @@ export function mountCanvasesRoutes(app: express.Express) {
     res.json(withWireComponents(await store.createStoredCanvas(name, req.user!.id, workspaceId, folder?.id)))
   })
 
-  app.post('/api/canvases/:id/duplicate', async (req, res) => {
+  app.post('/api/canvases/:id/duplicate', loadCanvas, async (req, res) => {
     const source = store.getCanvas(req.params.id)
     if (!source) return res.status(404).json({ error: 'not found' })
     if (!(await hasDurableCanvasAccess(req.user!.id, source))) return res.status(403).json({ error: 'access denied' })
@@ -145,7 +146,7 @@ export function mountCanvasesRoutes(app: express.Express) {
     }
   })
 
-  app.get('/api/canvases/:id', async (req, res) => {
+  app.get('/api/canvases/:id', loadCanvas, async (req, res) => {
     const found = store.getCanvas(req.params.id)
     if (!found) return res.status(404).json({ error: 'not found' })
     /* the caller's own role rides along, so the editor knows to go read-only: one read for both */
@@ -165,7 +166,7 @@ export function mountCanvasesRoutes(app: express.Express) {
 
   /* The statuses a canvas's frames can be in: its workspace's, or the defaults.
    The automation editor reads them for the canvas an approval trigger watches. */
-  app.get('/api/canvases/:id/frame-statuses', async (req, res) => {
+  app.get('/api/canvases/:id/frame-statuses', loadCanvasContent, async (req, res) => {
     const c = await requireCanvas(req, res, req.params.id, 'view')
     if (c) res.json({ statuses: workspaces.frameStatusesOf(c.workspaceId) })
   })
@@ -177,7 +178,7 @@ export function mountCanvasesRoutes(app: express.Express) {
   /* Community gallery listing — the owner's call alone, like link access.
    PUT both lists and re-describes; DELETE takes it down. */
 
-  app.put('/api/canvases/:id/publish', async (req, res) => {
+  app.put('/api/canvases/:id/publish', loadCanvas, async (req, res) => {
     const c = await requireCanvas(req, res, req.params.id, 'edit')
     if (!c) return
     if (!(await ownsCanvas(req.user!.id, c)))
@@ -193,7 +194,7 @@ export function mountCanvasesRoutes(app: express.Express) {
     res.json({ publishedAt: published.publishedAt, description: published.description, category: published.category })
   })
 
-  app.delete('/api/canvases/:id/publish', async (req, res) => {
+  app.delete('/api/canvases/:id/publish', loadCanvas, async (req, res) => {
     const c = await requireCanvas(req, res, req.params.id, 'edit')
     if (!c) return
     if (!(await ownsCanvas(req.user!.id, c)))
@@ -206,7 +207,7 @@ export function mountCanvasesRoutes(app: express.Express) {
    may grow) or back out to its owner's personal space (the owner, or a
    workspace admin). Moving is an access change, not an edit: every member
    of the target workspace can open it from now on. */
-  app.put('/api/canvases/:id/workspace', async (req, res) => {
+  app.put('/api/canvases/:id/workspace', loadCanvas, async (req, res) => {
     const c = await requireCanvas(req, res, req.params.id, 'edit')
     if (!c) return
     const target = req.body?.workspaceId
@@ -242,7 +243,7 @@ export function mountCanvasesRoutes(app: express.Express) {
    admin, and the right to add canvases where it goes. */
   /* "Set as thumbnail": the frame dashboards preview the canvas by; null resets
    it to the default, the first frame (shared/canvasPreview.ts). */
-  app.put('/api/canvases/:id/thumbnail', async (req, res) => {
+  app.put('/api/canvases/:id/thumbnail', loadCanvasContent, async (req, res) => {
     const c = await requireCanvas(req, res, req.params.id, 'edit')
     if (!c) return
     const frameId: unknown = req.body?.frameId
@@ -253,7 +254,7 @@ export function mountCanvasesRoutes(app: express.Express) {
     res.json({ thumbnailFrameId: saved.thumbnailFrameId ?? null })
   })
 
-  app.put('/api/canvases/:id/folder', async (req, res) => {
+  app.put('/api/canvases/:id/folder', loadCanvas, async (req, res) => {
     const c = await requireCanvas(req, res, req.params.id, 'edit')
     if (!c) return
     const target: unknown = req.body?.folderId
@@ -272,7 +273,7 @@ export function mountCanvasesRoutes(app: express.Express) {
     res.json({ ok: true })
   })
 
-  app.post('/api/canvases/:id/claim', async (req, res) => {
+  app.post('/api/canvases/:id/claim', loadCanvas, async (req, res) => {
     const c = await store.claimCanvas(req.params.id, req.user!.id)
     if (!c) return res.status(409).json({ error: 'not found or already owned' })
     /* its new team is announced once the room is decided again (store.onAccessChanged) */
@@ -288,13 +289,13 @@ export function mountCanvasesRoutes(app: express.Express) {
 
   /* a canvas's newest activity lines, for its Activity tab: read from the table when shown, the
    lines that follow reach the room as they happen */
-  app.get('/api/canvases/:id/activity', async (req, res) => {
+  app.get('/api/canvases/:id/activity', loadCanvasContent, async (req, res) => {
     const canvas = await requireCanvas(req, res, req.params.id, 'view')
     if (!canvas) return
     res.json(await persist.readActivity(canvas.id, ACTIVITY_SHOWN))
   })
 
-  app.delete('/api/canvases/:id', async (req, res) => {
+  app.delete('/api/canvases/:id', loadCanvas, async (req, res) => {
     const c = store.getCanvas(req.params.id)
     if (!c) return res.status(404).json({ error: 'not found' })
     /* only the owner (or an admin of its workspace) may delete; unclaimed
@@ -306,7 +307,7 @@ export function mountCanvasesRoutes(app: express.Express) {
     res.json({ ok: true })
   })
 
-  app.patch('/api/canvases/:id', async (req, res) => {
+  app.patch('/api/canvases/:id', loadCanvas, async (req, res) => {
     const c = await requireCanvas(req, res, req.params.id, 'edit')
     if (!c) return
     const { name, linkAccess } = req.body ?? {}

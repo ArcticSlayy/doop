@@ -1,3 +1,4 @@
+import { loadCanvas } from '../middleware/canvasLoading.ts'
 import express from 'express'
 import * as actions from '../actions.ts'
 import * as persist from '../db/persist.ts'
@@ -6,7 +7,7 @@ import { exceedsCardTargetLimit, MAX_CARD_TARGETS } from '../../shared/cardScope
 import { requireCanvas } from '../middleware/canvasAccess.ts'
 
 export function mountCardsRoutes(app: express.Express) {
-  app.post('/api/canvases/:id/cards', async (req, res) => {
+  app.post('/api/canvases/:id/cards', loadCanvas, async (req, res) => {
     if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
     const title = String(req.body?.title ?? '').trim()
     if (!title) return res.status(400).json({ error: 'empty title' })

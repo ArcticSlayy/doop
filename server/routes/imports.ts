@@ -1,3 +1,4 @@
+import { loadCanvas } from '../middleware/canvasLoading.ts'
 import express from 'express'
 import { extensions } from '../extensions.ts'
 import { createImportedWebpageFrame } from '../webpageImport.ts'
@@ -7,7 +8,7 @@ import { takeImportSlot } from '../middleware/importLimits.ts'
 import { undoRequestWrites, writeRoute, importRefusal } from '../middleware/errors.ts'
 
 export function mountImportsRoutes(app: express.Express) {
-  app.post('/api/canvases/:id/import/discover', async (req, res) => {
+  app.post('/api/canvases/:id/import/discover', loadCanvas, async (req, res) => {
     if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
     try {
       const { discoverSitePages, assertPublicHttpUrl } = await import('../importer.ts')
@@ -27,6 +28,7 @@ export function mountImportsRoutes(app: express.Express) {
     if (extension.canvasRouter) {
       app.use(
         `/api/canvases/:id/${extension.id}`,
+        loadCanvas,
         extension.canvasRouter({ requireCanvas, takeImportSlot, undoRequest: undoRequestWrites }),
       )
     }
@@ -36,6 +38,7 @@ export function mountImportsRoutes(app: express.Express) {
    be read, a refused write) goes to `importRefusal`, which undoes the request first */
   app.post<{ id: string }>(
     '/api/canvases/:id/import',
+    loadCanvas,
     writeRoute(async (req, res) => {
       const canvas = await requireCanvas(req, res, req.params.id, 'edit')
       if (!canvas) return

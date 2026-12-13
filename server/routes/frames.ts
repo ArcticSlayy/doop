@@ -1,3 +1,4 @@
+import { loadFrame, loadFrameCanvas, loadNewFramePage, loadStackFrames } from '../middleware/canvasLoading.ts'
 import { validated } from '../validated.ts'
 import { frameCreateSchema, framePatchSchema } from '../frameSchemas.ts'
 import { MAX_STACK_WRITES, type StackWrite } from '../../shared/frameStack.ts'
@@ -18,6 +19,7 @@ import { componentRoute } from '../middleware/components.ts'
 export function mountFramesRoutes(app: express.Express) {
   app.post(
     '/api/canvases/:id/frames',
+    loadNewFramePage,
     writeRoute(async (req, res) => {
       if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
       const body = validated(res, frameCreateSchema, req.body)
@@ -53,6 +55,7 @@ export function mountFramesRoutes(app: express.Express) {
    them or none */
   app.put(
     '/api/canvases/:id/stack',
+    loadStackFrames,
     writeRoute(async (req, res) => {
       if (!(await requireCanvas(req, res, req.params.id, 'edit'))) return
       const writes: unknown = req.body?.frames
@@ -75,6 +78,7 @@ export function mountFramesRoutes(app: express.Express) {
 
   app.patch(
     '/api/frames/:id',
+    loadFrame,
     writeRoute(async (req, res) => {
       const current = await requireFrame(req, res, req.params.id, 'edit', req.body?.expectedUpdatedAt)
       if (!current) return
@@ -112,6 +116,7 @@ export function mountFramesRoutes(app: express.Express) {
 
   app.post(
     '/api/frames/:id/instances',
+    loadFrameCanvas,
     writeRoute(async (req, res) => {
       const current = await requireFrame(req, res, req.params.id, 'edit')
       if (!current) return
@@ -134,6 +139,7 @@ export function mountFramesRoutes(app: express.Express) {
 
   app.patch(
     '/api/frames/:id/instances',
+    loadFrameCanvas,
     writeRoute(async (req, res) => {
       const current = await requireFrame(req, res, req.params.id, 'edit')
       if (!current) return
@@ -154,6 +160,7 @@ export function mountFramesRoutes(app: express.Express) {
    draft` is read as the first approved / first draft status. */
   app.put(
     '/api/frames/:id/approval',
+    loadFrame,
     writeRoute(async (req, res) => {
       const current = await requireFrame(req, res, req.params.id, 'edit', req.body?.expectedUpdatedAt)
       if (!current) return
@@ -181,6 +188,7 @@ export function mountFramesRoutes(app: express.Express) {
 
   app.post(
     '/api/frames/:id/append',
+    loadFrame,
     writeRoute(async (req, res) => {
       const current = await requireFrame(req, res, req.params.id, 'edit')
       if (!current) return
@@ -201,6 +209,7 @@ export function mountFramesRoutes(app: express.Express) {
 
   app.delete(
     '/api/frames/:id',
+    loadFrameCanvas,
     writeRoute(async (req, res) => {
       const current = await requireFrame(req, res, req.params.id, 'edit', req.body?.expectedUpdatedAt)
       if (!current) return
@@ -219,12 +228,12 @@ export function mountFramesRoutes(app: express.Express) {
   /* design history: the states a frame had before later edits replaced them,
    newest first and without HTML; one version in full; restore (same
    permission model as editing — anyone with access to the canvas) */
-  app.get('/api/frames/:id/versions', async (req, res) => {
+  app.get('/api/frames/:id/versions', loadFrame, async (req, res) => {
     if (!(await requireFrame(req, res, req.params.id, 'view'))) return
     res.json(await persist.listFrameVersions(req.params.id))
   })
 
-  app.get('/api/frames/:id/versions/:versionId', async (req, res) => {
+  app.get('/api/frames/:id/versions/:versionId', loadFrame, async (req, res) => {
     const frame = await requireFrame(req, res, req.params.id, 'view')
     if (!frame) return
     const version = await persist.getFrameVersion(req.params.id, req.params.versionId)
@@ -241,6 +250,7 @@ export function mountFramesRoutes(app: express.Express) {
 
   app.post(
     '/api/frames/:id/versions/:versionId/restore',
+    loadFrame,
     writeRoute<{ id: string; versionId: string }>(async (req, res) => {
       const current = await requireFrame(req, res, req.params.id, 'edit')
       if (!current) return
