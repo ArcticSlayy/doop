@@ -256,7 +256,7 @@ export function mountCanvasesRoutes(app: express.Express) {
    Who sees it follows the folder, so it takes the canvas's owner or a workspace
    admin, and the right to add canvases where it goes. */
   /* "Set as thumbnail": the frame dashboards preview the canvas by; null resets
-   it to the default, the first frame (shared/canvasPreview.ts). */
+   it to automatic selection (shared/canvasPreview.ts). */
   app.put('/api/canvases/:id/thumbnail', loadCanvasContent, async (req, res) => {
     const c = await requireCanvas(req, res, req.params.id, 'edit')
     if (!c) return
