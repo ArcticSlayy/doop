@@ -698,6 +698,9 @@ export function PrototypePlayer({
     },
     /* a side button let go over a screen, the covered ones included: a press
        that began before a step can come up on the screen it left */
+    onFullScreen: () => {
+      if (topEntry()?.key === entry.key && fullScreen.available) fullScreen.toggle()
+    },
     onSideButton: sideStep,
     onMessage: (data: FrameMessage) => {
       /* a covered screen is switched off, but an action it sent before the
@@ -1207,6 +1210,7 @@ function ProtoScreen({
   register,
   onReady,
   onMessage,
+  onFullScreen,
   onSideButton,
   commenting,
   onNotice,
@@ -1222,6 +1226,7 @@ function ProtoScreen({
   onReady: (key: number) => void
   onMessage: (data: FrameMessage) => void
   /** a mouse's Back or Forward button let go over this screen */
+  onFullScreen: () => void
   onSideButton: (direction: SideButtonStep) => void
   /** the top screen while the viewer comments: clicks pin comments */
   commenting: boolean
@@ -1233,10 +1238,10 @@ function ProtoScreen({
   /* each document the runtime has shown: comment pins are located again */
   const [rendered, setRendered] = useState(0)
   const [shown, setShown] = useState(false)
-  const latest = useRef({ onReady, onMessage, onSideButton, register, takeFocus })
+  const latest = useRef({ onReady, onMessage, onFullScreen, onSideButton, register, takeFocus })
   const t = useT()
   useLayoutEffect(() => {
-    latest.current = { onReady, onMessage, onSideButton, register, takeFocus }
+    latest.current = { onReady, onMessage, onFullScreen, onSideButton, register, takeFocus }
   })
 
   /* the `doop:proto` switch this screen is waiting on, when its reply is
@@ -1253,6 +1258,7 @@ function ProtoScreen({
     let port: MessagePort | null = null
     function onPortMessage(ev: MessageEvent) {
       const relay = ev.data as RuntimePortMessage | undefined
+      if (relay?.event === 'prototype-fullscreen') return latest.current.onFullScreen()
       if (relay?.event !== 'side-button') return
       if (relay.direction === 'back' || relay.direction === 'forward') latest.current.onSideButton(relay.direction)
     }

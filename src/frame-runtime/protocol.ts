@@ -250,6 +250,7 @@ export type RuntimePortMessage =
   /** the edited document; `edit` counts the runtime's edits, `discrete` keeps it out of a typing run */
   | { event: 'edited'; html: string; discrete?: boolean; edit?: number }
   /** a mouse's Back or Forward button let go over a playing screen: the player's step, not the browser's */
+  | { event: 'prototype-fullscreen' }
   | { event: 'side-button'; direction: SideButtonStep }
   /** `doop:settle` answered, after the saves it waited for */
   | { event: 'settled'; reqId: ReqId | undefined }

@@ -500,6 +500,7 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
 
     /* F goes full screen once the screen has no key:f of its own; Esc twice
        leaves full screen, then the player */
+    await (await screen('home')).click('#blank')
     await page.keyboard.press('f')
     await page.waitForFunction(() => document.fullscreenElement === document.documentElement)
     await page.keyboard.press('Escape')
