@@ -13,7 +13,7 @@ White system (Doop UI v2, canvas guideline `doop-ui-system`): neutral greys, no 
   `#f7f7f7` (filled field wells) - background layers.
 - `--canvas` `#f5f5f5` (`bg-canvas`) - the editor stage behind the frames, a step below white so a
   white frame reads on it without a border (frames wear no resting edge, only a soft brand ring on
-  hover); in dark it is `--paper`.
+  hover); in dark it is `#2e2e2e`.
 - `--surface` `#ffffff` - card/panel surfaces.
 - `--ink` `#111`, `--ink-soft` `#5f5e5b`, `--ink-faint` `#9c9b99`, `--ink-ghost` `#b8b8b8` - text, in
   descending emphasis (ghost: placeholders, unit letters).
@@ -36,7 +36,7 @@ White system (Doop UI v2, canvas guideline `doop-ui-system`): neutral greys, no 
   home greeting, and nothing else. The three faces are served from Doop's origin (`src/fonts.css`,
   the woff2 files of the `@fontsource` packages, split by `unicode-range`, `font-display: swap`),
   never from Google Fonts, and the build preloads Inter's latin file from `index.html`
-  (`src/fontPreload.ts`, which finds its hashed name in the bundle). Text drawn before a face
+  (`scripts/vite/fontPreload.ts`, which finds its hashed name in the bundle). Text drawn before a face
   arrives uses `'Inter Fallback'` / `'Geist Mono Fallback'`, local Arial and Menlo / Courier New
   scaled to the face's width and line metrics (the numbers and how they were worked out are in
   `src/fonts.css`), so the swap does not move the layout. Every font stack lists `'Doop Keys'`

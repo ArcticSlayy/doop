@@ -106,8 +106,10 @@ export interface CanvasMeta {
   createdAt: number
   updatedAt: number
   frameCount: number
-  /** most recently updated frame — render /i/<id>.jpg for a canvas preview */
+  /** Render /i/<id>.jpg?preview for a canvas preview. */
   previewFrameId?: string
+  /** Show the full width of an unusually wide banner instead of cropping it. */
+  fitPreview?: boolean
   /** agents that have worked on this canvas (most recent first) */
   agents?: { name: string; owner?: string; lastAt?: number }[]
   /** the owner first, then everyone invited — the home tile's avatar stack;
@@ -557,7 +559,9 @@ export interface RepoCardPayload {
  *  the Claude Plan or a CLI agent on the person's desktop, or their own MCP agent (`client`
  *  is its OAuth application's name, for opening it with a prompt). */
 export type GithubImportRunner =
-  { kind: 'doop' } | { kind: 'plan'; online: boolean } | { kind: 'agent'; client?: string }
+  | { kind: 'doop' }
+  | { kind: 'plan'; online: boolean }
+  | { kind: 'agent'; client?: string }
 
 /** Human feedback left on an agent task: an open request on the canvas that ANY
  *  agent can pick up — delivered inside the next identified agent tool result. */
