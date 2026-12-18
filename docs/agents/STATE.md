@@ -1,6 +1,6 @@
 # Fork state (ArcticSlayy/doop)
 
-Last updated: 2026-12-06 (catch-up sync to `3af0795b3`, CI modernization, token trim)
+Last updated: 2026-12-18 (catch-up sync to `5c1d2db3`)
 
 ## Purpose
 
@@ -10,7 +10,7 @@ local builds until Arctic OKs the RAM).
 
 ## Sync
 
-- Synced to `doop-design/doop` `3af0795b3` (`3af0795b3f86a15d2092190b661af5c373cd1c09`).
+- Synced to `doop-design/doop` `5c1d2db3` (`5c1d2db3a2c4d8d13e6688cc2111b16a273109b5`, upstream PR #965).
 - Prior Nov 2026 hand-ports were either landed upstream (#539 `fit_to_content`, #458, #506, #516, #278–#280, #439) or
   dropped on 2026-12-06 so the fork carries zero upstream source edits. See [`HISTORY.md`](HISTORY.md) for earlier logs.
 - Automation: `.github/workflows/sync-upstream.yml` runs daily at 09:23 UTC (and via `workflow_dispatch`) using
@@ -43,8 +43,8 @@ refresh-token rotation + agent disconnect (#719). Re-run `bun audit` only on ded
 
 ## Token hygiene
 
-- `.context/INDEX.md` switched from `@` auto-imports to read-on-demand links, saving ~64k tokens/session vs. upstream's
-  ~257 KB `.context/` auto-import bundle (`CLAUDE.md` itself stays untouched).
+- `.context/INDEX.md` restored to upstream on 2026-12-18 after upstream refactored its context docs and enforced strict
+  per-file byte budgets in `scripts/doc-lint.mjs` (eliminates sync conflicts on `.context/INDEX.md`).
 - `STATE.md` compacted (~4 KB); historical logs moved to [`HISTORY.md`](HISTORY.md).
 - Doop MCP exposes ~72+ tools (~14k+ schema tokens eagerly); keep deferred tool loading / tool search enabled when using
   `https://doop.design/mcp`.
@@ -65,6 +65,5 @@ Ranked improvements (not started; wait for Arctic to pick one):
 
 ## Touched upstream files
 
-- `.context/INDEX.md` (removed `@` auto-imports on root docs to cut per-session token cost).
 - `.github/workflows/` (fork-owned `ci.yml` on `ubuntu-latest` + `sync-upstream.yml`; upstream workflows excluded).
-- Zero edits to `src/`, `server/`, `shared/`, `tests/`, or `README.md`.
+- Zero edits to `.context/`, `src/`, `server/`, `shared/`, `tests/`, or `README.md`.

@@ -1,17 +1,19 @@
-import { CAPTURE_PREFIX, pasteWebCapture } from '../lib/webCapture'
+import { useCanvasKeyboard } from '../hooks/use-canvas-keyboard'
+import { useCanvasClipboard } from '../hooks/use-canvas-clipboard'
+import { useCanvasDrop } from '../hooks/use-canvas-drop'
+import { clearCaptureStyles } from '../lib/captureStyleAssets'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { canEditOpenCanvas, pickedSelectors, roleOf, useStore } from '../lib/store'
+import { canEditOpenCanvas, roleOf, useStore } from '../lib/store'
 import { followPageInUrl } from '../lib/pageUrl'
 import { useCanvasDocumentTitle } from '../lib/canvasDocumentTitle'
 import { takeSideButtons } from '../lib/sideButtons'
-import { MOD_KEY, PRESENT_SHORTCUT_HINT, isControlTarget, isMenuTarget, isTypingTarget, pressedKey } from '../lib/keys'
-import { enterSelection, exitSelection, selectSibling } from '../lib/selectionKeys'
-import { dispatchActionKey, isCanvasChord, setActionHost, type ActionHost } from '../lib/actions/registry'
+import { MOD_KEY, PRESENT_SHORTCUT_HINT } from '../lib/keys'
+import { setActionHost, type ActionHost } from '../lib/actions/registry'
 import { presentStartFrame } from '../lib/present'
 import { canHideUi, hideUiHinted } from '../lib/hideUi'
 import { connect, disconnect, sendWs } from '../lib/ws'
-import { api, createCanvasBeside } from '../lib/api'
-import { navigate } from '../App'
+import { api, createCanvasBeside, errorMessage } from '../lib/api'
+import { navigate } from '../lib/navigate'
 import { DoopMark } from '../components/Logo'
 import {
   BarDivider,
@@ -27,13 +29,7 @@ import {
 import { LivePresence } from '../components/LivePresence'
 import { claimNewCanvas, ensureTab, openExternal } from '../lib/desktop'
 import { Stage } from '../components/Stage'
-import {
-  COMPONENT_DRAG_TYPE,
-  LIBRARY_COMPONENT_DRAG_TYPE,
-  dropComponent,
-  dropLibraryComponent,
-  parseLibraryDrag,
-} from '../lib/components'
+import { FrameTemplatesPanel } from '../components/FrameTemplatesPanel'
 import { Inspector } from '../components/Inspector'
 import { PagePanel } from '../components/PagePanel'
 import { ElementPanel } from '../components/ElementPanel'
@@ -48,12 +44,13 @@ import { useCanvasAppBanner } from '../lib/nativeApp'
 import { noteActiveDay } from '../lib/githubStar'
 import { Onboarding } from '../components/Onboarding'
 import { ErrorBoundary } from '../components/ui/error-boundary'
+import { useOnboardingAsk } from '../hooks/use-onboarding'
 import { AccessBanner } from '../components/AccessBanner'
 import { ShareModal } from '../components/ShareModal'
 import { ExportModal } from '../components/ExportModal'
 import { CardFailureNotices } from '../components/CardFailureNotices'
-import { pageFrames } from '../../shared/pages'
 import type { Frame } from '../../shared/types'
+import { pageFrames } from '../../shared/pages'
 import { PresentMode } from '../components/PresentMode'
 import { CommandPalette } from '../components/CommandPalette'
 import { MainMenu } from '../components/MainMenu'
@@ -62,21 +59,9 @@ import { FindBar } from '../components/FindBar'
 import { LinkDialog } from '../components/LinkDialog'
 import { FrameHistoryModal } from '../components/FrameHistoryModal'
 import { getIdentity, setName } from '../lib/identity'
-import {
-  copyFrames,
-  dropFiles,
-  hasFrameClip,
-  hasIncoming,
-  pasteFrameCentered,
-  pasteFilesCentered,
-  splitIncoming,
-  svgMarkupOf,
-} from '../lib/frameClipboard'
-import { clearHistory } from '../lib/history'
-import { deleteSelection, nudgeSelection } from '../lib/layerEdits'
+import { hasIncoming, pasteFilesCentered, splitIncoming } from '../lib/frameClipboard'
+import { openEditorSession } from '../lib/editorSession'
 import { libraryResumeWaits } from '../lib/libraryResume'
-import { copyPicked, hasElementClip, pasteLayer } from '../lib/elementClipboard'
-import { isCanvasClipboard, writeCanvasClipboard } from '../lib/canvasClipboard'
 import { authClient } from '../lib/auth'
 import { avatarUrl } from '../../shared/avatar'
 import { openSupportChat, posthog } from '../lib/posthog'
@@ -111,7 +96,8 @@ import {
 } from '../components/ui/dropdown-menu'
 import { Input } from '../components/ui/input'
 import { Field } from '../components/ui/field'
-import { Toast, ToastAction, ToastSpinner } from '../components/ui/toast'
+import { Toast, ToastAction } from '../components/ui/toast'
+import { NoticeToast } from '../components/NoticeToast'
 import { Tooltip } from '../components/ui/tooltip'
 import { Modal, ModalActions, ModalLede, ModalTitle } from '../components/ui/modal'
 import { createCenteredFrame } from '../lib/framePlacement'
@@ -127,21 +113,15 @@ import { ImportModal } from '../components/import/ImportModal'
 /* The floating chrome's geometry, in px from the canvas area's edges. The
    panels sit 14px in from the edge; on the right the resizable Agents panel
    always hugs the edge, the Inspector (244) opens to its left, and the icon
-   islands (40) sit left of whatever is open. On the left the tool rail follows the Layers
-   panel, or its collapsed 40px island. --chrome-left/--chrome-right
-   mark where the open canvas begins and ends, for the zoom pill and toasts.
+   islands (40) sit left of whatever is open. On the left the panel shortcuts
+   sit above the tools. Opening a panel moves the tools to its right.
+   --chrome-left/--chrome-right mark the open canvas for the zoom pill and toasts.
    With rulers on, the chrome layer starts RULER_PX further in on the top
    and left; --chrome-top and --rail-left include that, these offsets do not.
    Docked (Settings → Appearance → Canvas panels), the same pieces are
    columns flush with each other and the window's edges, and the stage
    itself fills the gap between them, rulers and all. */
 const EDGE = 14
-const ARROW_NUDGE: Record<string, [number, number]> = {
-  ArrowLeft: [-1, 0],
-  ArrowRight: [1, 0],
-  ArrowUp: [0, -1],
-  ArrowDown: [0, 1],
-}
 const LAYERS_W = 264
 const RAIL_W = 40
 const INSPECTOR_W = 244
@@ -187,12 +167,12 @@ function chromeLayout({
   docked: boolean
 }) {
   if (docked) {
-    const toolRail = layersOpen ? layersWidth : RAIL_W
+    const toolRail = layersOpen ? layersWidth : 0
     const properties = agentsOpen ? agentsWidth : 0
     const island = propertiesShown ? properties + INSPECTOR_W : properties
     return { toolRail, properties, island, left: toolRail + RAIL_W, right: island + RAIL_W }
   }
-  const toolRail = layersOpen ? EDGE + layersWidth + 12 : EDGE + RAIL_W + 10
+  const toolRail = layersOpen ? EDGE + layersWidth + 12 : EDGE
   const properties = agentsOpen ? EDGE + agentsWidth + 8 : EDGE
   const island = propertiesShown ? properties + INSPECTOR_W + 10 : agentsOpen ? EDGE + agentsWidth + 10 : EDGE
   return { toolRail, properties, island, left: toolRail + RAIL_W + 16, right: island + RAIL_W + 10 }
@@ -220,11 +200,13 @@ const STARTER_HTML = `<!doctype html>
 
 export function CanvasPage({
   canvasId,
+  userId,
   guest = false,
   onSignUp,
   onSignIn,
 }: {
   canvasId: string
+  userId?: string
   /** a signed-out visitor on a link-shared canvas: view only, no account
    *  chrome, and a banner asking them to sign up (AccessBanner) */
   guest?: boolean
@@ -338,6 +320,8 @@ export function CanvasPage({
     history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
   }, [])
   const [showImport, setShowImport] = useState(!!ghInstallPass || !!ghInstallError || !!importRequested)
+  /* the page's frames and the selection when Export opened — a snapshot,
+     so canvas changes mid-flow don't swap what the checklist shows */
   const [exporting, setExporting] = useState<{ frames: Frame[]; selected: string[] } | null>(null)
   const [showMobileActions, setShowMobileActions] = useState(false)
   const [showMobileLayers, setShowMobileLayers] = useState(false)
@@ -379,17 +363,19 @@ export function CanvasPage({
   useEffect(() => takeSideButtons(), [])
 
   useEffect(() => {
+    const session = openEditorSession(canvasId, userId)
     connect(canvasId, guest)
     return () => {
       disconnect()
+      clearCaptureStyles()
       useStore.getState().setCanvas(null)
       useStore.getState().setPresences([])
       useStore.getState().setCanvasNotFound(false)
       select(null)
       useStore.getState().setTool('select')
-      clearHistory()
+      session.dispose()
     }
-  }, [canvasId, guest, select])
+  }, [canvasId, guest, select, userId])
 
   /* the font library, again when the canvas moves between workspaces (its
      library is the workspace's) and on return to the tab, so a font
@@ -410,215 +396,9 @@ export function CanvasPage({
     sendWs({ type: 'editing', frameId: selectedId })
   }, [selectedId])
 
-  /* the canvas's keyboard: every chord in the action registry (the ⌘K
-     palette's commands), then the keys with rules of their own — ⌫, the
-     selection walk on ↩ and Tab, the arrow nudge and Esc */
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      const typing = isTypingTarget(e.target)
-      /* an open menu has the keyboard, as in Figma: a letter is its
-         typeahead and no shortcut runs. The canvas's own chords are still
-         kept from the browser, and Backspace, "back" to some engines (below) */
-      if (isMenuTarget(e.target)) {
-        if (e.key === 'Backspace' || isCanvasChord(e)) e.preventDefault()
-        return
-      }
-      if (dispatchActionKey(e, typing)) return
-      if (typing) return
-      /* a held ⌘X cuts once: the auto-repeat would cut the frame left
-         selected around a cut element next, as a held ⌫ would */
-      if ((e.metaKey || e.ctrlKey) && e.repeat && pressedKey(e) === 'x') {
-        e.preventDefault()
-        return
-      }
-      /* a picked element (from the canvas or the layers tree) is what ⌫
-         removes — the frame it lives in only goes when nothing inside it is
-         selected. Auto-repeat is ignored: a held key must not take the
-         element and then, on the next repeat, the frame under it. The key is
-         always claimed, deleted something or not: an unhandled Backspace is
-         "back" to some engines (WebKitGTK, the Linux desktop app), and a
-         canvas must never leave the page for it. */
-      const canEdit = canEditOpenCanvas(useStore.getState())
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        e.preventDefault()
-        if (canEdit && !e.repeat) deleteSelection()
-      }
-      /* Figma's walk of the selection: ↩ into it, ⇧↩ out to the parent, Tab
-         and ⇧Tab along the siblings. Only the bare keys, and only when no
-         control (a button, a menu, the Layers tree) has the keyboard — there
-         ↩ presses and Tab moves focus, as they must. An unhandled key is left
-         alone, so Tab still walks the chrome when nothing is selected. */
-      const bare = !e.metaKey && !e.ctrlKey && !e.altKey
-      if (bare && !presenting && (e.key === 'Enter' || e.key === 'Tab') && !isControlTarget(e.target)) {
-        const moved =
-          e.key === 'Enter' ? (e.shiftKey ? exitSelection() : enterSelection()) : selectSibling(e.shiftKey ? -1 : 1)
-        if (moved) {
-          e.preventDefault()
-          return
-        }
-      }
-      const nudge = ARROW_NUDGE[e.key]
-      if (canEdit && nudge && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const step = e.shiftKey ? 10 : 1
-        if (nudgeSelection(nudge[0] * step, nudge[1] * step)) e.preventDefault()
-        return
-      }
-      if (e.key === 'Escape') {
-        select(null)
-        useStore.getState().setFollowing(null)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [canvasId, presenting]) // oxlint-disable-line react-hooks/exhaustive-deps
-
-  /* Native copy/cut/paste events let us write the selection's token and read
-     clipboard images without asking for clipboard-read permission. */
-  useEffect(() => {
-    /* the picked elements, else the selected frames, onto the clipboard;
-       false when there is nothing of the canvas's to take (text selected on
-       the page, a field focused, nothing selected) */
-    function writeSelection(e: ClipboardEvent, onWritten?: () => void): boolean {
-      if (isTypingTarget(e.target) || isMenuTarget(e.target) || window.getSelection()?.toString() || !e.clipboardData)
-        return false
-      const state = useStore.getState()
-      const picked = state.selectedElement
-      const frame = state.canvas?.frames.find((f) => f.id === picked?.frameId)
-      let copy: () => boolean | void
-      if (picked) {
-        if (!frame) return false
-        const selectors = pickedSelectors(state)
-        copy = () => copyPicked(frame, selectors)
-      } else {
-        const frames = state.canvas?.frames.filter((f) => state.selectedIds.includes(f.id)) ?? []
-        if (!frames.length) return false
-        copy = () => copyFrames(frames)
-      }
-      return writeCanvasClipboard(copy, e.clipboardData, onWritten)
-    }
-    function onCopy(e: ClipboardEvent) {
-      if (writeSelection(e)) e.preventDefault()
-    }
-    /* ⌘X: copy, then remove what ⌫ would. Locked frames and layers stay put,
-       as they do on ⌫, so cutting one only copies it; a reader's cut copies. */
-    function onCut(e: ClipboardEvent) {
-      const remove = canEditOpenCanvas(useStore.getState()) ? () => void deleteSelection() : undefined
-      if (writeSelection(e, remove)) e.preventDefault()
-    }
-    function onPaste(e: ClipboardEvent) {
-      if (isTypingTarget(e.target) || isMenuTarget(e.target)) return
-      /* every paste lands a frame or a layer */
-      if (!canEditOpenCanvas(useStore.getState())) return
-      const captureText = e.clipboardData?.getData('text/plain') ?? ''
-      if (captureText.startsWith(CAPTURE_PREFIX)) {
-        e.preventDefault()
-        void pasteWebCapture(canvasId, captureText).catch((error: Error) => {
-          setToast(error.message)
-          window.setTimeout(() => setToast(null), 4000)
-        })
-        return
-      }
-      /* bitmaps land as pictures, SVGs as editable shapes and PDFs as pages, in one row */
-      const incoming = splitIncoming([...(e.clipboardData?.files ?? [])], svgMarkupOf(e.clipboardData))
-      if (hasIncoming(incoming)) {
-        e.preventDefault()
-        pasteFilesCentered(canvasId, incoming).catch((err: Error) => {
-          setToast(translate('canvas.pasteImageFailed', { error: err.message }))
-          window.setTimeout(() => setToast(null), 4000)
-        })
-      } else if (isCanvasClipboard(e.clipboardData) && hasElementClip()) {
-        e.preventDefault()
-        const state = useStore.getState()
-        const picked = state.selectedElement
-        const frame = state.canvas?.frames.find((f) => f.id === (picked?.frameId ?? state.selectedId))
-        if (frame) pasteLayer(frame, picked?.selector ?? null)
-      } else if (isCanvasClipboard(e.clipboardData) && hasFrameClip()) {
-        e.preventDefault()
-        pasteFrameCentered(canvasId)
-      }
-    }
-    window.addEventListener('copy', onCopy)
-    window.addEventListener('cut', onCut)
-    window.addEventListener('paste', onPaste)
-    return () => {
-      window.removeEventListener('copy', onCopy)
-      window.removeEventListener('cut', onCut)
-      window.removeEventListener('paste', onPaste)
-    }
-  }, [canvasId])
-
-  /* Image, SVG and PDF files dragged in from the desktop land as frames
-     centered on the drop point. Every file drag is claimed, so a drop the
-     canvas cannot take (a viewer, a spreadsheet) is refused instead of the browser opening the file in
-     place of the canvas; a drop the composer already took is left to it.
-     While a file is over the page every frame keeps its shield up, or a
-     frame being edited would swallow the drop in its iframe. Enter and leave
-     fire for every element crossed, so a count tells when the drag is gone. */
-  useEffect(() => {
-    /* files from outside, or a component card from the Components panel; both
-       need the frames' shields up so the drop reaches the window */
-    const carriesComponent = (e: DragEvent) =>
-      [COMPONENT_DRAG_TYPE, LIBRARY_COMPONENT_DRAG_TYPE].some((type) => e.dataTransfer?.types.includes(type))
-    const carriesFiles = (e: DragEvent) => (e.dataTransfer?.types.includes('Files') ?? false) || carriesComponent(e)
-    let depth = 0
-    const setDragging = useStore.getState().setFileDragging
-    function onDragEnter(e: DragEvent) {
-      if (!carriesFiles(e)) return
-      depth += 1
-      setDragging(true)
-    }
-    function onDragLeave(e: DragEvent) {
-      if (!carriesFiles(e)) return
-      depth = Math.max(0, depth - 1)
-      if (!depth) setDragging(false)
-    }
-    function endDrag() {
-      depth = 0
-      setDragging(false)
-    }
-    function onDragOver(e: DragEvent) {
-      if (!carriesFiles(e) || e.defaultPrevented) return
-      e.preventDefault()
-      if (e.dataTransfer) e.dataTransfer.dropEffect = canEditOpenCanvas(useStore.getState()) ? 'copy' : 'none'
-    }
-    function onDrop(e: DragEvent) {
-      endDrag()
-      if (!carriesFiles(e) || e.defaultPrevented) return
-      e.preventDefault()
-      if (!canEditOpenCanvas(useStore.getState())) return
-      const componentId = e.dataTransfer?.getData(COMPONENT_DRAG_TYPE)
-      if (componentId) {
-        void dropComponent(componentId, { x: e.clientX, y: e.clientY })
-        return
-      }
-      /* a library's card: this canvas takes the component up on the drop, then places it */
-      const libraryData = e.dataTransfer?.getData(LIBRARY_COMPONENT_DRAG_TYPE)
-      if (libraryData) {
-        const drag = parseLibraryDrag(libraryData)
-        if (drag) void dropLibraryComponent(drag, { x: e.clientX, y: e.clientY })
-        return
-      }
-      const incoming = splitIncoming([...(e.dataTransfer?.files ?? [])])
-      if (!hasIncoming(incoming)) return
-      dropFiles(canvasId, incoming, { x: e.clientX, y: e.clientY }).catch((err: Error) => {
-        setToast(translate('canvas.dropImageFailed', { error: err.message }))
-        window.setTimeout(() => setToast(null), 4000)
-      })
-    }
-    window.addEventListener('dragenter', onDragEnter)
-    window.addEventListener('dragleave', onDragLeave)
-    window.addEventListener('dragover', onDragOver)
-    window.addEventListener('drop', onDrop)
-    window.addEventListener('dragend', endDrag)
-    return () => {
-      window.removeEventListener('dragenter', onDragEnter)
-      window.removeEventListener('dragleave', onDragLeave)
-      window.removeEventListener('dragover', onDragOver)
-      window.removeEventListener('drop', onDrop)
-      window.removeEventListener('dragend', endDrag)
-      endDrag()
-    }
-  }, [canvasId])
+  useCanvasKeyboard(!!presenting)
+  useCanvasClipboard(canvasId, setToast)
+  useCanvasDrop(canvasId, setToast)
 
   function showToast(msg: string) {
     setToast(msg)
@@ -730,15 +510,24 @@ export function CanvasPage({
   const latestDecision = useStore((s) => s.decisions[0])
   const [decisionToast, setDecisionToast] = useState<string | null>(null)
   const loadedAt = useRef(0)
-  const decisionToastTimer = useRef<number | null>(null)
+  const lastDecision = useRef<{ id: string; at: number } | null>(null)
   useEffect(() => {
+    /* Deleting the newest decision reveals an older one. Don't toast it as a new save. */
     if (!loadedAt.current) loadedAt.current = Date.now()
-    if (latestDecision && latestDecision.at > loadedAt.current) {
-      const line = latestDecision.summary ?? latestDecision.text
-      setDecisionToast(line.length > 64 ? line.slice(0, 61) + '…' : line)
-      if (decisionToastTimer.current) window.clearTimeout(decisionToastTimer.current)
-      decisionToastTimer.current = window.setTimeout(() => setDecisionToast(null), 6000)
+    const previous = lastDecision.current
+    lastDecision.current = latestDecision ?? null
+    if (
+      !latestDecision ||
+      latestDecision.at <= loadedAt.current ||
+      (previous && latestDecision.id !== previous.id && latestDecision.at <= previous.at)
+    ) {
+      setDecisionToast(null)
+      return
     }
+    const line = latestDecision.summary ?? latestDecision.text
+    setDecisionToast(line.length > 64 ? line.slice(0, 61) + '…' : line)
+    const timer = window.setTimeout(() => setDecisionToast(null), 6000)
+    return () => window.clearTimeout(timer)
   }, [latestDecision])
 
   async function addFrame() {
@@ -752,6 +541,8 @@ export function CanvasPage({
   /* the face's photo comes from the account, not the room: our own presence
      is never in the roster */
   const { data: session } = authClient.useSession()
+  /* sign-up lands here, on the first canvas, so the questionnaire asks here too */
+  const onboardingAsk = useOnboardingAsk(session?.user.id)
   const others = useMemo(
     () => Object.values(presences).filter((p) => p.clientId !== me.clientId),
     [presences, me.clientId],
@@ -778,9 +569,12 @@ export function CanvasPage({
   /* with nothing selected the slot is the page's own settings, once opened
      from the rail, until closed */
   const pagePanelOpen = useStore((s) => s.pagePanelOpen)
-  const pageShown = !readOnly && !frameSelected && pagePanelOpen && !deferPanel
+  const frameToolActive = useStore((s) => s.tool === 'frame')
+  const templatesShown = editorReady && frameToolActive
+  const pageShown = !templatesShown && !readOnly && !frameSelected && pagePanelOpen && !deferPanel
   /* the frame Inspector, the element panel or the Page panel, whichever has the slot */
-  const propertiesShown = (!readOnly && frameSelected && !deferPanel && (!!panelElement || inspectorOpen)) || pageShown
+  const propertiesShown =
+    templatesShown || (!readOnly && frameSelected && !deferPanel && (!!panelElement || inspectorOpen)) || pageShown
   /* ⇧R docks the rulers on the canvas's top and left edges; the bar and the
      floating chrome step in past them (the same test Stage draws them by) */
   const rulers = useStore((s) => s.rulers)
@@ -849,6 +643,8 @@ export function CanvasPage({
   const chromeVars = {
     '--chrome-top': isMobile ? '0px' : `${(docked ? DOCKED_BAR_H : BAR_H) + rulerInset}px`,
     '--rail-left': `${chrome.toolRail + rulerInset}px`,
+    /* The checklist lives in the overlay that already starts past the rulers. */
+    '--checklist-left': `${chrome.toolRail}px`,
     /* what floats over the canvas (the zoom pill, toasts) keeps clear of a
        docked column's edge */
     '--chrome-left': `${chrome.left + (docked ? FLOAT_GAP : 0)}px`,
@@ -971,7 +767,7 @@ export function CanvasPage({
                   <BarDivider className="mx-0.5" />
                 </>
               )}
-              <Button variant="bare" className={barPillBtn} onClick={openExport} title={t('canvas.exportTitle')}>
+              <Button variant="bare" className={barPillBtn} onClick={openExport} title={t('tools.exportTitle')}>
                 <ExportIcon className="size-3.5" />
                 {t('canvas.export')}
               </Button>
@@ -1052,6 +848,7 @@ export function CanvasPage({
           insets={stageInsets}
           bounds={stageBounds}
           docked={docked}
+          panelShortcuts={!isMobile && !layersOpen && <LayersRailToggle docked={docked} />}
           hideTools={mobileGuest && !!loadedCanvasId && guestSheetExpanded}
         />
         <div
@@ -1118,27 +915,25 @@ export function CanvasPage({
                 <Onboarding canvasId={canvasId} />
               </ErrorBoundary>
             )}
+            {onboardingAsk.survey}
             {!mobileGuest && <AccessBanner guest={guest} onSignUp={onSignUp} onSignIn={onSignIn} />}
-            {!isMobile &&
-              (layersOpen ? (
-                <LayersPanel
-                  onAddFrame={addFrame}
-                  surface={panelSurface}
-                  resize={{
-                    label: t('canvas.resizeLayers'),
-                    edge: 'right',
-                    width: layersWidth,
-                    min: LAYERS_MIN,
-                    max: panels.layersMax,
-                    /* the other panel keeps the width it shows, not a larger saved
+            {!isMobile && layersOpen && (
+              <LayersPanel
+                onAddFrame={addFrame}
+                surface={panelSurface}
+                resize={{
+                  label: t('canvas.resizeLayers'),
+                  edge: 'right',
+                  width: layersWidth,
+                  min: LAYERS_MIN,
+                  max: panels.layersMax,
+                  /* the other panel keeps the width it shows, not a larger saved
                        one the window had squeezed */
-                    onResize: (layers) =>
-                      setPanelWidths((widths) => ({ layers, agents: showActivity ? panels.agents : widths.agents })),
-                  }}
-                />
-              ) : (
-                <LayersRailToggle docked={docked} />
-              ))}
+                  onResize: (layers) =>
+                    setPanelWidths((widths) => ({ layers, agents: showActivity ? panels.agents : widths.agents })),
+                }}
+              />
+            )}
             {isMobile && !showActivity && !guest && (
               <MobilePanelTabs
                 onOpen={(tab) => {
@@ -1147,7 +942,14 @@ export function CanvasPage({
                 }}
               />
             )}
-            {!isMobile && !readOnly && panelElement && !deferPanel && (
+            {templatesShown && (
+              <FrameTemplatesPanel
+                surface={panelSurface}
+                style={{ right: isMobile ? EDGE : chrome.properties }}
+                insets={stageInsets}
+              />
+            )}
+            {!isMobile && !templatesShown && !readOnly && panelElement && !deferPanel && (
               <SelectedFrame>
                 {(frame) => (
                   <ElementPanel
@@ -1161,7 +963,7 @@ export function CanvasPage({
                 )}
               </SelectedFrame>
             )}
-            {!isMobile && !readOnly && inspectorOpen && !panelElement && !deferPanel && (
+            {!isMobile && !templatesShown && !readOnly && inspectorOpen && !panelElement && !deferPanel && (
               <SelectedFrame>
                 {(frame) => <Inspector frame={frame} surface={panelSurface} style={{ right: chrome.properties }} />}
               </SelectedFrame>
@@ -1259,16 +1061,28 @@ export function CanvasPage({
                   </Button>
                 )}
                 {!guest && (
-                  <Button
-                    variant="ghost"
-                    className="h-11 justify-start gap-2.5 border-line bg-surface px-4"
-                    onClick={() => {
-                      setShowMobileActions(false)
-                      setShowShare(true)
-                    }}
-                  >
-                    <ShareIcon /> {t('canvas.shareCanvas')}
-                  </Button>
+                  <>
+                    <Button
+                      variant="ghost"
+                      className="h-11 justify-start gap-2.5 border-line bg-surface px-4"
+                      onClick={() => {
+                        setShowMobileActions(false)
+                        openExport()
+                      }}
+                    >
+                      <ExportIcon /> Export frames
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      className="h-11 justify-start gap-2.5 border-line bg-surface px-4"
+                      onClick={() => {
+                        setShowMobileActions(false)
+                        setShowShare(true)
+                      }}
+                    >
+                      <ShareIcon /> {t('canvas.shareCanvas')}
+                    </Button>
+                  </>
                 )}
                 {/* the phone's tool strip has no room for the Edit / Prototype
                     switch, so Prototype mode toggles here */}
@@ -1325,7 +1139,7 @@ export function CanvasPage({
               the open state they read from is untouched, so they are back
               as they were when ⌘. restores the chrome */}
           <Sheet
-            open={!readOnly && frameSelected && inspectorOpen && !deferPanel && !uiHidden}
+            open={!templatesShown && !readOnly && frameSelected && inspectorOpen && !deferPanel && !uiHidden}
             /* closing the sheet keeps the frame selected: tapping its name
                brings the properties back, as it first opened them */
             onOpenChange={(open) => {
@@ -1421,6 +1235,7 @@ export function CanvasPage({
       )}
       {exporting && (
         <ExportModal
+          readOnly={readOnly}
           frames={exporting.frames}
           initialSelection={exporting.selected}
           onClose={() => setExporting(null)}
@@ -1468,14 +1283,8 @@ export function CanvasPage({
         </Toast>
       ) : toast ? (
         <Toast>{toast}</Toast>
-      ) : (
-        storeNotice && (
-          <Toast>
-            {storeNotice.busy && <ToastSpinner />}
-            {storeNotice.text}
-          </Toast>
-        )
-      )}
+      ) : null}
+      <NoticeToast notice={!updateReady && !toast ? storeNotice : null} />
       <CardFailureNotices />
     </div>
   )
@@ -1577,6 +1386,8 @@ function CanvasIdMenu({ canvasId, onCopied }: { canvasId: string; onCopied: (msg
 /* The canvas title doubles as its rename field. */
 function CanvasName({ readOnly }: { readOnly: boolean }) {
   const name = useStore((s) => s.canvas?.name)
+  /* the last name the server took, and how many renames are still on their way to it */
+  const saved = useRef<{ id: string; name: string; pending: number } | null>(null)
   return (
     <TopBarTitle
       pill
@@ -1584,10 +1395,28 @@ function CanvasName({ readOnly }: { readOnly: boolean }) {
       loading={name === undefined}
       value={name ?? ''}
       onCommit={(next) => {
-        const id = useStore.getState().canvas?.id
+        const s = useStore.getState()
+        const id = s.canvas?.id
         if (!id) return
-        api.renameCanvas(id, next).catch(console.error)
-        useStore.getState().renameCanvasLocal(next)
+        if (saved.current?.id !== id || saved.current.pending === 0)
+          saved.current = { id, name: s.canvas?.name ?? '', pending: 0 }
+        const track = saved.current
+        track.pending++
+        void api
+          .renameCanvas(id, next)
+          .then(
+            () => {
+              track.name = next
+            },
+            (err: unknown) => {
+              /* the name on screen is what was saved: put the saved one back, unless it was renamed again */
+              const now = useStore.getState()
+              if (now.canvas?.id === id && now.canvas.name === next) now.renameCanvasLocal(track.name)
+              now.pushNotice(errorMessage(err, translate('home.renameFailed')))
+            },
+          )
+          .finally(() => track.pending--)
+        s.renameCanvasLocal(next)
       }}
     />
   )

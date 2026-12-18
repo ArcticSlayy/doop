@@ -1,4 +1,4 @@
-import { setBleed, viewX } from './bleed'
+import { designRect, setBleed, viewX } from './bleed'
 import {
   adoptRuntimePort,
   apply,
@@ -11,10 +11,22 @@ import {
   runtimePort,
   sendToEditor,
 } from './channel'
+import { sheetOutranksInline } from './inlineStyle'
 import { isLocked, styleTarget } from './dom'
 import { layerPlacement, moveTarget, placementOrigin } from './drop'
-import { activate, activeEl, candidate, deactivate, editing, editsSent, placeCaret, selectAllIn, setEdit } from './edit'
-import { designRect, elementGeometry, ownRotation, renderedBox, sizable } from './geometry'
+import { activeEl, editing } from './textSelection'
+import {
+  activate,
+  deactivate,
+  editableText,
+  editsSent,
+  endEditFromFrame,
+  placeCaret,
+  selectAllIn,
+  setEdit,
+} from './edit'
+import { elementGeometry, ownRotation, renderedBox, sizable } from './geometry'
+import { setHeld } from './hold'
 import {
   contextHit,
   describe,
@@ -28,7 +40,8 @@ import {
   probe,
   probeTarget,
 } from './hit'
-import { imageCropTarget, replaceImage, setCropEditing } from './images'
+import { setCropEditing } from './cropVisibility'
+import { imageCropTarget, replaceImage } from './images'
 import { inspect, rootFill } from './inspect'
 import { render } from './morph'
 import { editGeometry } from './move'
@@ -44,6 +57,7 @@ import {
   endStyleEdit,
   flushStyleSave,
   panelEditFor,
+  partPreview,
   styleSavePending,
 } from './styles'
 import { firstTextRun, formatLayers, formatText, runDecoration } from './text'
@@ -211,6 +225,24 @@ function answer<K extends FrameRequestType>(
 }
 type EditorReply = Parameters<typeof postToEditor>[0]
 
+/* A frame-updated message only means the DOM changed. Wait for two
+   animation callbacks with recent timestamps, ignoring older ticks queued
+   while the overview was rendering. This estimates readiness, not paint
+   completion. A newer request supersedes any outstanding sample. */
+let zoomSample = 0
+function zoomReady({ since, timeout, reqId }: EditorMessageOf<'doop:zoom-ready'>) {
+  cancelAnimationFrame(zoomSample)
+  let fresh = 0
+  function sample(time: number) {
+    const now = performance.now()
+    if (performance.timeOrigin + now - since >= timeout) return
+    fresh = time + performance.timeOrigin >= since && now - time < 45 ? fresh + 1 : 0
+    if (fresh < 2) zoomSample = requestAnimationFrame(sample)
+    else answer('doop:zoom-ready-result', reqId, {})
+  }
+  zoomSample = requestAnimationFrame(sample)
+}
+
 /* The prototype's own messages are proto.ts's to hear, session replay's
    replay.ts's; everything else the editor sends is handled here. */
 type CommandType = Exclude<EditorMessage['type'], ProtoMessageType | 'doop:replay'>
@@ -224,6 +256,8 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     if (!runtimePort && ev.ports && ev.ports[0]) adoptRuntimePort(ev.ports[0])
   },
   'doop:inspect': (d) => answer('doop:inspect-result', d.reqId, { info: inspect(d.selector) }),
+  /* one Design panel edit across every layer picked in this frame: begun,
+     previewed and committed as one undo step, then read back per layer */
   'doop:design-selection': (d) => {
     const selectors = d.targets.map((target) => target.selector)
     if (d.phase === 'begin' || d.phase === 'apply') beginPanelEdit(selectors)
@@ -245,6 +279,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
   },
   'doop:root-fill': (d) => answer('doop:root-fill-result', d.reqId, { fill: rootFill() }),
   'doop:outlines': (d) => setOutlines(d.on === true),
+  'doop:hold': (d) => setHeld(d.on === true),
   'doop:bleed': (d) => {
     if (typeof d.px === 'number') setBleed(d.px)
   },
@@ -258,6 +293,47 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     flushStyleSave()
     // Undo must receive all pending saves before this acknowledgement.
     if (runtimePort) sendToEditor({ event: 'settled', reqId: d.reqId })
+  },
+  'doop:part-preview': (d) => {
+    const selectors = d.targets.map(({ selector }) => selector)
+    if (d.phase === 'begin' || d.phase === 'apply') {
+      if (!selectors.length || selectors.some((s) => !styleTarget(s) || isLocked(styleTarget(s))))
+        return answer('doop:part-preview-result', d.reqId, {})
+      beginPanelEdit(selectors, true)
+    }
+    const edits = partPreview(selectors)
+    if (!edits) return answer('doop:part-preview-result', d.reqId, {})
+    let valid = true
+    if (d.phase === 'apply' || d.phase === 'preview') {
+      for (const { selector, styles, geometry } of d.targets) {
+        if (styles && !applyStyle(selector, styles)) valid = false
+        if (geometry && !editGeometry(selector, geometry)) valid = false
+      }
+    }
+    const patches = valid
+      ? edits.map((edit) =>
+          Object.fromEntries(
+            Object.entries({ ...edit.styles, ...edit.paint }).flatMap(([name, value]) =>
+              value === undefined ? [] : [[name, value === null ? null : String(value)] as const],
+            ),
+          ),
+        )
+      : undefined
+    if (!valid || d.phase === 'commit' || d.phase === 'cancel' || d.phase === 'apply')
+      endStyleEdit(selectors.at(-1), true)
+    answer('doop:part-preview-result', d.reqId, { patches, info: inspect(selectors.at(-1)) })
+  },
+  'doop:style-priority': (d) => {
+    const el = styleTarget(d.selector)
+    const owner = el?.closest('[' + DOOP_ATTR.instance + ']')
+    const important =
+      el &&
+      !isLocked(el) &&
+      (el === owner || el.getAttribute(DOOP_ATTR.part) === d.part) &&
+      owner?.getAttribute(DOOP_ATTR.id) === d.instanceId
+        ? sheetOutranksInline(el, d.name, d.value)
+        : null
+    answer('doop:style-priority-result', d.reqId, { important })
   },
   'doop:style': (d) => {
     if (!d.styles || typeof d.styles !== 'object') return
@@ -319,15 +395,18 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
   },
   'doop:cursor': (d) => setCanvasCursor(d.cursor),
   'doop:edit': (d) => {
-    setEdit(!!d.on)
-    if (d.on && typeof d.x === 'number' && typeof d.y === 'number') {
-      const dblEl = candidate(document.elementFromPoint(viewX(d.x), viewX(d.y)))
-      if (dblEl) {
-        activate(dblEl, d.x, d.y, true)
-        /* the Text tool's click puts the caret where it landed; a double-click selects the whole text */
-        if (d.caret) placeCaret(d.x, d.y)
-        else selectAllIn(dblEl)
-      }
+    if (!d.on || typeof d.x !== 'number' || typeof d.y !== 'number') return setEdit(!!d.on, d.protectInstances)
+    const target = document.elementFromPoint(viewX(d.x), viewX(d.y))
+    const dblEl = editableText(target, !!d.protectInstances)
+    // Reject the initial hit before entering edit mode. Leaving an active
+    // session otherwise serializes the frame even without a keystroke.
+    if (dblEl === undefined) return endEditFromFrame()
+    setEdit(true, d.protectInstances)
+    if (dblEl) {
+      activate(dblEl, d.x, d.y, true)
+      /* the Text tool's click puts the caret where it landed; a double-click selects the whole text */
+      if (d.caret) placeCaret(d.x, d.y)
+      else selectAllIn(dblEl)
     }
   },
   'doop:rename': (d) => answer('doop:rename-result', d.reqId, { ok: rename(d.selector, d.name, d.elementId) }),
@@ -384,6 +463,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     }
   },
   'doop:locate': locate,
+  'doop:zoom-ready': zoomReady,
 }
 
 function handle(d: EditorMessage, ev: MessageEvent): void {
