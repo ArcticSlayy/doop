@@ -43,6 +43,8 @@ export const DOOP_ATTR = {
   rev: 'data-doop-rev',
   /** on an instance: its prop values, as JSON */
   props: 'data-doop-props',
+  /** On a nested override, the names in props that still follow the parent. */
+  inherited: 'data-doop-inherited',
   /** on an instance: its per-part overrides, as JSON */
   overrides: 'data-doop-overrides',
   /** a template element's stable key: what an override is pinned to */
@@ -107,6 +109,8 @@ export const DOOP_ATTR = {
   protoFrame: 'data-doop-proto-frame',
   /** the session replay recorder's `<script>` inside a frame */
   replay: 'data-doop-replay',
+  /** the park, where far frames' iframes wait out of sight (`useParkedFrames`); session replay records nothing in it */
+  park: 'data-doop-park',
   /** the `<style>` of rules a layer pasted into another frame carried with it */
   carried: 'data-doop-carried',
   /** the scope a carried layer's rules are cut to */
@@ -127,3 +131,6 @@ export const DOOP_ATTR = {
 
 /** What every Doop attribute starts with: a prop may not take a name that would read as one. */
 export const DOOP_ATTR_PREFIX = 'data-doop-'
+
+/** Persisted import identity. Community copies strip it even without the original importer. */
+export const FIGMA_COMPONENT_ATTR = 'data-figma-component'

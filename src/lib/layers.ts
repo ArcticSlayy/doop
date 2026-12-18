@@ -1,3 +1,4 @@
+import type { WireComponentDef } from '../../shared/components'
 import { newElementId } from '../../shared/elementId'
 import { holdsPlaced } from './groupLayout'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
@@ -26,6 +27,8 @@ export interface LayerNode {
   locked: boolean
   /** a component's main, or an instance of one */
   component?: 'main' | 'instance'
+  /** Nested inside a linked placement, including a nested instance root. */
+  internal?: true
   /** which component, for the row to show its name */
   componentId?: string
   /** the label is a name given in the Layers panel, not one read off the element */
@@ -154,8 +157,9 @@ function detailOf(el: Element): string {
   return cls ? '.' + cls : ''
 }
 
-function toNode(el: Element): LayerNode {
-  const node = defaultNode(el)
+function toNode(el: Element, internal: boolean): LayerNode {
+  const node = defaultNode(el, internal)
+  if (internal) node.internal = true
   const name = el.getAttribute(DOOP_ATTR.name)?.trim()
   if (!name) return node
   const namedParts = nameOverrides(el)
@@ -178,7 +182,7 @@ function nameOverrides(el: Element): string[] {
   }
 }
 
-function defaultNode(el: Element): LayerNode {
+function defaultNode(el: Element, internal: boolean): LayerNode {
   const tag = el.tagName.toLowerCase()
   const drawingName = el.hasAttribute(DOOP_ATTR.drawing) ? el.getAttribute('data-name') : null
   const base = {
@@ -196,7 +200,7 @@ function defaultNode(el: Element): LayerNode {
   if (el.namespaceURI === 'http://www.w3.org/2000/svg')
     return { ...base, label: drawingName ?? 'svg', kind: 'svg', children: [] }
   if (IMAGE_TAGS.has(el.tagName)) return { ...base, label: drawingName ?? tag, kind: 'image', children: [] }
-  const children = layerChildren(el)
+  const children = layerChildren(el, internal || el.hasAttribute(DOOP_ATTR.instance))
   const text = ownText(el)
   if (children.length === 0 && text) {
     return { ...base, label: text.length > 60 ? text.slice(0, 57) + '…' : text, detail: '', kind: 'text', children }
@@ -204,11 +208,11 @@ function defaultNode(el: Element): LayerNode {
   return { ...base, label: drawingName ?? tag, kind: 'box', children }
 }
 
-function layerChildren(el: Element): LayerNode[] {
+function layerChildren(el: Element, internal = false): LayerNode[] {
   const out: LayerNode[] = []
   for (const child of el.children) {
     /* an imported file's gradients and clips ride in a hidden defs host */
-    if (!HIDDEN_TAGS.has(child.tagName) && !child.hasAttribute(DOOP_ATTR.defs)) out.push(toNode(child))
+    if (!HIDDEN_TAGS.has(child.tagName) && !child.hasAttribute(DOOP_ATTR.defs)) out.push(toNode(child, internal))
   }
   return out
 }
@@ -216,8 +220,83 @@ function layerChildren(el: Element): LayerNode[] {
 /** The frame's layer tree: the body's children, in document order. */
 export function buildLayerTree(html: string): LayerNode[] {
   if (!html) return []
-  const doc = new DOMParser().parseFromString(html, 'text/html')
-  return layerChildren(doc.body)
+  return layerChildren(readDocument(html).body)
+}
+
+/* Every view of one frame's layers (the Layers panel, the element panel, the
+   composer's chip) reads the same tree, built once per change of the frame's
+   HTML. One tree per frame, its current HTML's. The trees a view holds (the
+   Layers panel: the frames its last walk read, open or searched) stay, since its
+   rows keep them alive anyway; the others go, least recently read first, once
+   the HTML they were built from passes the budget: a tree weighs about twice
+   that HTML, so trees no view holds weigh some 8 MB at most however many frames
+   a canvas has. A walk drops nothing until it ends, and a read drops only after
+   building a tree: a hit costs no scan of the others. Nothing changes a tree
+   once built. */
+const TREE_HTML_BUDGET = 4 * 1024 * 1024
+const trees = new Map<string, { html: string; tree: LayerNode[] }>()
+const holds = new Map<string, Set<string>>()
+let holding: Set<string> | null = null
+
+/** `buildLayerTree` of the frame's HTML, shared with every other reader of it. */
+export function layerTreeOf(frame: { id: string; html: string }): LayerNode[] {
+  const hit = trees.get(frame.id)
+  trees.delete(frame.id)
+  holding?.add(frame.id)
+  if (hit?.html === frame.html) {
+    trees.set(frame.id, hit)
+    return hit.tree
+  }
+  const tree = buildLayerTree(frame.html)
+  trees.set(frame.id, { html: frame.html, tree })
+  if (!holding) dropUnheldTrees(frame.id)
+  return tree
+}
+
+/** Runs `read`, then holds the trees it read for `holder` in place of what it held before. */
+export function holdingLayerTrees<T>(holder: string, read: () => T): T {
+  const ids = new Set<string>()
+  holding = ids
+  try {
+    return read()
+  } finally {
+    holding = null
+    holds.set(holder, ids)
+    dropUnheldTrees()
+  }
+}
+
+export function releaseLayerTrees(holder: string) {
+  holds.delete(holder)
+  dropUnheldTrees()
+}
+
+/** Drops the least recently read trees no view holds until their HTML is within the budget. */
+function dropUnheldTrees(justRead?: string) {
+  const held = new Set<string>()
+  for (const ids of holds.values()) for (const id of ids) held.add(id)
+  const unheld = [...trees].filter(([id]) => !held.has(id))
+  let over = unheld.reduce((sum, [, entry]) => sum + entry.html.length, -TREE_HTML_BUDGET)
+  for (const [id, entry] of unheld) {
+    if (over <= 0) break
+    if (id === justRead) continue
+    trees.delete(id)
+    over -= entry.html.length
+  }
+}
+
+/* The last document parsed for reading, so the questions a panel or a menu asks
+   about one frame (hidden? locked? holds text?) and the tree built from it share
+   one parse. One document only: it weighs about four times its HTML. */
+let lastRead: { html: string; doc: Document } | null = null
+
+/** A parsed document of `html` to read from, shared with every other reader:
+ *  never change it. A change goes through `parse`, which gives its own. */
+export function readDocument(html: string): Document {
+  if (lastRead?.html === html) return lastRead.doc
+  const doc = parse(html)
+  lastRead = { html, doc }
+  return doc
 }
 
 /** Keep the nodes whose label or detail matches `query`, plus their ancestors. */
@@ -252,11 +331,11 @@ function find(doc: Document, selector: string): Element | null {
 }
 
 export function elementHtml(html: string, selector: string): string | null {
-  return find(parse(html), selector)?.outerHTML ?? null
+  return find(readDocument(html), selector)?.outerHTML ?? null
 }
 
 export function elementName(html: string, selector: string): string | null {
-  return find(parse(html), selector)?.getAttribute(DOOP_ATTR.name) ?? null
+  return find(readDocument(html), selector)?.getAttribute(DOOP_ATTR.name) ?? null
 }
 
 /** Compare a queued rename's document while allowing earlier renames to
@@ -271,7 +350,7 @@ export function htmlWithoutLayerNames(html: string): string {
 
 /** The `data-doop-id` the element at `selector` carries, or null. */
 export function elementIdAt(html: string, selector: string): string | null {
-  return find(parse(html), selector)?.getAttribute(DOOP_ATTR.id) ?? null
+  return find(readDocument(html), selector)?.getAttribute(DOOP_ATTR.id) ?? null
 }
 
 /** An element id no element in `html` carries yet. */
@@ -309,7 +388,7 @@ export function setElementName(html: string, selector: string, name: string | nu
  *  element's own attribute only (what a toggle flips). A selector that no
  *  longer resolves is not locked (there is nothing to protect). */
 export function isElementLocked(html: string, selector: string, own = false): boolean {
-  const el = find(parse(html), selector)
+  const el = find(readDocument(html), selector)
   if (!el) return false
   return own ? el.hasAttribute(DOOP_ATTR.locked) : !!el.closest(`[${DOOP_ATTR.locked}]`)
 }
@@ -424,7 +503,7 @@ export function replaceElement(html: string, selector: string, outerHtml: string
 
 /** Whether the element is hidden; null when the selector no longer resolves. */
 export function isElementHidden(html: string, selector: string): boolean | null {
-  const el = find(parse(html), selector)
+  const el = find(readDocument(html), selector)
   return el ? el.hasAttribute(DOOP_ATTR.hidden) : null
 }
 
@@ -1183,4 +1262,13 @@ export function replaceElementsWith(
   const reparsed = parse(next)
   if (copies.some((copy, i) => find(reparsed, paths[i]!)?.outerHTML !== copy.outerHTML)) return null
   return { html: next, selectors: paths, renamed }
+}
+
+/** The part key of a component's root. Its instances' overrides of the root sit
+ *  under it, even on a nested instance, whose own part attribute names its
+ *  place in the outer component instead. */
+export function rootPartKey(def: WireComponentDef): string | undefined {
+  const holder = document.createElement('template')
+  holder.innerHTML = def.template
+  return holder.content.firstElementChild?.getAttribute(DOOP_ATTR.part) ?? undefined
 }

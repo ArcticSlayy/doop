@@ -5,6 +5,7 @@ import { isIP } from 'node:net'
 import { eq } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import { db } from './db/index.ts'
+import * as writes from './db/writes/lifecycle.ts'
 import { webhooks as table } from './db/schema.ts'
 import { store } from './store.ts'
 import { durableHolders, hasDurableCanvasAccess } from './access.ts'
@@ -40,7 +41,7 @@ import type { AgentTask, Canvas, ElementComment, Frame } from '../shared/types.t
  * WEBHOOK_ALLOW_PRIVATE_URLS=true (a self-host whose n8n lives on the same
  * Docker network). Redirects are never followed for the same reason.
  *
- * Agents make hooks too (MCP `create_webhook`, server/mcpWebhooks.ts), with
+ * Agents make hooks too (MCP `create_webhook`, server/mcp/tools/webhooks.ts), with
  * less reach than a person's: one canvas only (`canvasId`), at most
  * MAX_AGENT_WEBHOOKS_PER_CANVAS of them there, marked with the agent's name
  * (`createdByAgent`), and the owner is emailed when one is made. An agent
@@ -68,12 +69,19 @@ const hooks = new Map<string, WebhookRecord>()
 export class WebhookInputError extends Error {}
 
 function swallow(p: Promise<unknown>) {
-  p.catch((err) => console.error('[webhooks] write failed', err))
+  writes.swallow(p, 'webhooks.write')
 }
 
 function info(hook: WebhookRecord): WebhookInfo {
   const { userId: _userId, secret: _secret, ...rest } = hook
-  return { ...rest, canvasName: hook.canvasId ? (store.getCanvas(hook.canvasId)?.name ?? null) : null }
+  return { ...rest, canvasName: hook.canvasId ? (store.canvasIfLoaded(hook.canvasId)?.name ?? null) : null }
+}
+
+/** Open the canvas a hook is scoped to, for its name (`info`): one that cannot be opened now (its actor away) is
+ *  shown without it, never failing the list. */
+async function openForName(canvasId: string | null): Promise<void> {
+  if (!canvasId || store.canvasIfLoaded(canvasId)) return
+  await store.open(canvasId).catch((err: unknown) => console.error(`[webhooks] canvas ${canvasId} not opened`, err))
 }
 
 function normalizeEvents(list: unknown): WebhookEventType[] {
@@ -183,16 +191,22 @@ function onCanvas(userId: string, canvasId: string, id: string): WebhookRecord |
   return hook && hook.canvasId === canvasId ? hook : undefined
 }
 
-/** The account's hooks scoped to one canvas: what an agent working there sees. */
+/** The account's hooks scoped to one canvas: what an agent working there (the canvas open) sees. */
 export function listCanvasWebhooks(userId: string, canvasId: string): WebhookInfo[] {
-  return listWebhooks(userId).filter((h) => h.canvasId === canvasId)
+  return ownedHooks(userId)
+    .filter((h) => h.canvasId === canvasId)
+    .map(info)
 }
 
-export function listWebhooks(userId: string): WebhookInfo[] {
-  return [...hooks.values()]
-    .filter((h) => h.userId === userId)
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .map(info)
+/** The account's hooks, with the names of the canvases they are scoped to (opened for them). */
+export async function listWebhooks(userId: string): Promise<WebhookInfo[]> {
+  const owned = ownedHooks(userId)
+  await Promise.all(owned.map((h) => openForName(h.canvasId)))
+  return owned.map(info)
+}
+
+function ownedHooks(userId: string): WebhookRecord[] {
+  return [...hooks.values()].filter((h) => h.userId === userId).sort((a, b) => b.createdAt - a.createdAt)
 }
 
 async function checkedInput(input: { url?: string; events?: unknown }) {
@@ -236,9 +250,11 @@ interface NewWebhook {
 }
 
 async function insertWebhook(userId: string, input: NewWebhook): Promise<{ info: WebhookInfo; secret: string }> {
-  if (listWebhooks(userId).length >= MAX_WEBHOOKS)
+  const owned = ownedHooks(userId)
+  if (owned.length >= MAX_WEBHOOKS)
     throw new WebhookInputError(`you can have ${MAX_WEBHOOKS} webhooks — remove one you no longer use`)
-  if (input.agent && listCanvasWebhooks(userId, input.agent.canvasId).length >= MAX_AGENT_WEBHOOKS_PER_CANVAS)
+  const agentCanvasId = input.agent?.canvasId
+  if (agentCanvasId && owned.filter((h) => h.canvasId === agentCanvasId).length >= MAX_AGENT_WEBHOOKS_PER_CANVAS)
     throw new WebhookInputError(
       `a canvas can have ${MAX_AGENT_WEBHOOKS_PER_CANVAS} webhooks made by agents — delete one with delete_webhook first`,
     )
@@ -282,7 +298,7 @@ export function agentWebhookEmail(
 async function emailAgentWebhook(userId: string, hook: WebhookRecord): Promise<void> {
   if (!mailerConfigured || !hook.canvasId) return
   try {
-    const canvas = store.getCanvas(hook.canvasId)
+    const canvas = store.canvasIfLoaded(hook.canvasId) ?? (await store.open(hook.canvasId))
     const [person] = await db
       .select({ name: authSchema.user.name, email: authSchema.user.email })
       .from(authSchema.user)
@@ -317,6 +333,7 @@ export async function updateWebhook(
   }
   await db.update(table).set(next).where(eq(table.id, hook.id))
   Object.assign(hook, next)
+  await openForName(hook.canvasId)
   return info(hook)
 }
 
@@ -522,7 +539,7 @@ function record(hook: WebhookRecord, ticket: number, result: WebhookDeliveryResu
  *  retry — access can go away during a DNS lookup or a back-off. */
 async function stillDeliverable(hook: WebhookRecord, canvasId: string): Promise<boolean> {
   if (hooks.get(hook.id) !== hook || !hook.enabled) return false
-  const canvas = store.getCanvas(canvasId)
+  const canvas = store.canvasIfLoaded(canvasId) ?? (await store.open(canvasId))
   return !!canvas && (await hasDurableCanvasAccess(hook.userId, canvas)) && hooks.get(hook.id) === hook && hook.enabled
 }
 

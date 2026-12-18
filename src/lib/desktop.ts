@@ -7,7 +7,7 @@
    false / no-ops and the app behaves exactly as before. */
 
 import { create } from 'zustand'
-import { navigate } from '../App'
+import { navigate } from '../lib/navigate'
 import { authClient } from './auth'
 import {
   type DesktopSignInProvider,
@@ -237,7 +237,7 @@ export async function openNewCanvas() {
   openCanvasTab(canvas.id, canvas.name)
 }
 
-/** ⌘N (Ctrl+N elsewhere), the usual new-document chord: the page that
+/** ⌘N (Ctrl+N elsewhere), as Figma's desktop app binds it: the page that
  *  claimed the key makes the canvas, else it is one of the account's own,
  *  which takes a signed-in account. A second press while the first canvas
  *  is still being made is dropped, so an impatient key makes one canvas. */
