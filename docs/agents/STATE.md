@@ -25,8 +25,7 @@ local builds until Arctic OKs the RAM).
 3. Before merging, verify `main` is green (`gh run list -R ArcticSlayy/doop --branch main --limit 3`).
 
 Active workflows: `CI` (`ubuntu-latest`, 4 test shards), `Sync upstream`. Disabled with `gh workflow disable`: `CLA`,
-`Release Please`, `Desktop`, `iOS`. Excluded by `.github/workflows/` ownership: `android`, `publish-cli`,
-`vscode-extension`. Re-check `gh workflow list -R ArcticSlayy/doop --all` after merges.
+`Release Please`, `Desktop`, `iOS`, `VS Code Extension` (kept on disk so `knip` sees its `tsc` reference). Excluded by `.github/workflows/` ownership: `android`, `publish-cli`. Re-check `gh workflow list -R ArcticSlayy/doop --all` after merges.
 
 ## Flaky tests
 
